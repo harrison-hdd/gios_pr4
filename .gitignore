@@ -43,3 +43,5 @@
 # Project ignores
 mnt/client2
 *result*.json
+
+.devcontainer/
