@@ -20,12 +20,12 @@
 #include "dfslib-clientnode-p1.h"
 #include "proto-src/dfs-service.grpc.pb.h"
 
-using grpc::Status;
 using grpc::Channel;
-using grpc::StatusCode;
-using grpc::ClientWriter;
-using grpc::ClientReader;
 using grpc::ClientContext;
+using grpc::ClientReader;
+using grpc::ClientWriter;
+using grpc::Status;
+using grpc::StatusCode;
 
 //
 // STUDENT INSTRUCTION:
@@ -39,12 +39,11 @@ using grpc::ClientContext;
 //      using dfs_service::MyMethod
 //
 
-
 DFSClientNodeP1::DFSClientNodeP1() : DFSClientNode() {}
 
 DFSClientNodeP1::~DFSClientNodeP1() noexcept {}
 
-StatusCode DFSClientNodeP1::Store(const std::string &filename) {
+StatusCode DFSClientNodeP1::Store(const std::string &filename){
 
     //
     // STUDENT INSTRUCTION:
@@ -63,10 +62,54 @@ StatusCode DFSClientNodeP1::Store(const std::string &filename) {
     // StatusCode::NOT_FOUND - if the file cannot be found on the client
     // StatusCode::CANCELLED otherwise
     //
+
+    ::grpc::ClientContext context;
+    context.set_deadline(
+        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
+    );
+
+    dfs_service::StoreResponse response;
+
+    std::unique_ptr<grpc::ClientWriter<dfs_service::StoreRequestPacket>> writer =
+        this->service_stub->Store(&context, &response);
+
+    std::fstream file;
+    std::string filepath = this->mount_path + filename;
+    file.open(filepath, std::fstream::in);
+    if (!file.is_open())
+    {
+        std::cerr << "Store() - Failed to open file: " << strerror(errno) << std::endl;
+        return StatusCode::INVALID_ARGUMENT;
+    }
+
+    dfs_service::StoreRequestPacket payload;
+    payload.set_filename(filename);
+    writer->Write(payload);
+
+    char file_buf[BUFFER_CAPACITY];
+    
+    while(1){
+        file.read(file_buf, BUFFER_CAPACITY);
+        size_t bytes_read = file.gcount();
+        payload.set_data(file_buf, bytes_read);
+        writer->Write(payload);
+        if (file.eof()){ break; }
+    }
+    file.close();
+    writer->WritesDone();
+
+    ::grpc::Status status = writer->Finish();
+
+    if (!status.ok())
+    {
+        std::cerr << "Store() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
-
-StatusCode DFSClientNodeP1::Fetch(const std::string &filename) {
+StatusCode DFSClientNodeP1::Fetch(const std::string &filename)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -89,7 +132,8 @@ StatusCode DFSClientNodeP1::Fetch(const std::string &filename) {
     //
 }
 
-StatusCode DFSClientNodeP1::Delete(const std::string& filename) {
+StatusCode DFSClientNodeP1::Delete(const std::string &filename)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -104,10 +148,10 @@ StatusCode DFSClientNodeP1::Delete(const std::string& filename) {
     // StatusCode::NOT_FOUND - if the file cannot be found on the server
     // StatusCode::CANCELLED otherwise
     //
-
 }
 
-StatusCode DFSClientNodeP1::List(std::map<std::string,int>* file_map, bool display) {
+StatusCode DFSClientNodeP1::List(std::map<std::string, int> *file_map, bool display)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -130,7 +174,8 @@ StatusCode DFSClientNodeP1::List(std::map<std::string,int>* file_map, bool displ
     //
 }
 
-StatusCode DFSClientNodeP1::Stat(const std::string &filename, void* file_status) {
+StatusCode DFSClientNodeP1::Stat(const std::string &filename, void *file_status)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -162,5 +207,3 @@ StatusCode DFSClientNodeP1::Stat(const std::string &filename, void* file_status)
 // Add your additional code here, including
 // implementations of your client methods
 //
-
-

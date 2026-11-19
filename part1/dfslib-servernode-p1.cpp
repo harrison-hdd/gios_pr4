@@ -16,16 +16,15 @@
 #include "dfslib-servernode-p1.h"
 #include "proto-src/dfs-service.grpc.pb.h"
 
-using grpc::Status;
 using grpc::Server;
-using grpc::StatusCode;
+using grpc::ServerBuilder;
+using grpc::ServerContext;
 using grpc::ServerReader;
 using grpc::ServerWriter;
-using grpc::ServerContext;
-using grpc::ServerBuilder;
+using grpc::Status;
+using grpc::StatusCode;
 
 using dfs_service::DFSService;
-
 
 //
 // STUDENT INSTRUCTION:
@@ -57,10 +56,10 @@ using dfs_service::DFSService;
 //          /** code implementation here **/
 //      }
 //
-class DFSServiceImpl final : public DFSService::Service {
+class DFSServiceImpl final : public DFSService::Service
+{
 
 private:
-
     /** The mount path for the server **/
     std::string mount_path;
 
@@ -70,14 +69,14 @@ private:
      * @param filepath
      * @return
      */
-    const std::string WrapPath(const std::string &filepath) {
+    const std::string WrapPath(const std::string &filepath)
+    {
         return this->mount_path + filepath;
     }
 
-
 public:
-
-    DFSServiceImpl(const std::string &mount_path): mount_path(mount_path) {
+    DFSServiceImpl(const std::string &mount_path) : mount_path(mount_path)
+    {
     }
 
     ~DFSServiceImpl() {}
@@ -89,7 +88,7 @@ public:
     // implementations of your protocol service methods
     //
 
-
+    ::grpc::Status Store(::grpc::ServerContext *context, ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader, ::dfs_service::StoreResponse *response) override;
 };
 
 //
@@ -107,20 +106,21 @@ public:
  * @param mount_path
  */
 DFSServerNode::DFSServerNode(const std::string &server_address,
-        const std::string &mount_path,
-        std::function<void()> callback) :
-    server_address(server_address), mount_path(mount_path), grader_callback(callback) {}
+                             const std::string &mount_path,
+                             std::function<void()> callback) : server_address(server_address), mount_path(mount_path), grader_callback(callback) {}
 
 /**
  * Server shutdown
  */
-DFSServerNode::~DFSServerNode() noexcept {
+DFSServerNode::~DFSServerNode() noexcept
+{
     dfs_log(LL_SYSINFO) << "DFSServerNode shutting down";
     this->server->Shutdown();
 }
 
 /** Server start **/
-void DFSServerNode::Start() {
+void DFSServerNode::Start()
+{
     DFSServiceImpl service(this->mount_path);
     ServerBuilder builder;
     builder.AddListeningPort(this->server_address, grpc::InsecureServerCredentials());
@@ -135,3 +135,39 @@ void DFSServerNode::Start() {
 //
 // Add your additional DFSServerNode definitions here
 //
+
+::grpc::Status DFSServiceImpl::Store(::grpc::ServerContext *context, ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader, ::dfs_service::StoreResponse *response)
+{
+    ::dfs_service::StoreRequestPacket payload;
+
+    // the first payload must have the filename
+    reader->Read(&payload);
+    if (!payload.has_filename()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INVALID_ARGUMENT,
+            "The first payload must be the file name.");
+    }
+    const std::string &filename = payload.filename();
+    if (filename.empty()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INVALID_ARGUMENT,
+            "Got empty file name.");
+    }
+
+    std::fstream file;
+    std::string filepath = this->mount_path + filename;
+    file.open(filepath, std::fstream::out);
+    if (!file.is_open()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INVALID_ARGUMENT,
+            "Fail to open file: " + std::string(strerror(errno)));
+    }
+
+    // now read subsequent payloads (should be type data) and write to file
+    while (reader->Read(&payload)){
+        file << payload.data();
+    }
+
+    file.close();
+    return Status::OK;
+}

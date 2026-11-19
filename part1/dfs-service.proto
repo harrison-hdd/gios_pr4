@@ -7,6 +7,7 @@ service DFSService {
     // Add your service calls here
 
     // 1. REQUIRED (Parts 1 & 2): A method to store files on the server
+    rpc Store(stream StoreRequestPacket) returns (StoreResponse) {}
 
     // 2. REQUIRED (Parts 1 & 2): A method to fetch files from the server
 
@@ -23,3 +24,13 @@ service DFSService {
 
 // Add your message types here
 
+message StoreRequestPacket {
+    oneof store_request_data {
+        string filename = 1;
+        bytes data = 2;
+    }
+}
+
+message StoreResponse {
+    uint64 bytes_received = 1;
+}
