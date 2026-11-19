@@ -88,7 +88,17 @@ public:
     // implementations of your protocol service methods
     //
 
-    ::grpc::Status Store(::grpc::ServerContext *context, ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader, ::dfs_service::StoreResponse *response) override;
+    ::grpc::Status Store(
+        ::grpc::ServerContext *context,
+        ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader,
+        ::dfs_service::StoreResponse *response
+    ) override;
+
+    ::grpc::Status Fetch(
+        ::grpc::ServerContext* context,
+        const ::dfs_service::FetchRequest* request,
+        ::grpc::ServerWriter< ::dfs_service::FetchResponsePacket>* writer
+    ) override;
 };
 
 //
@@ -136,8 +146,11 @@ void DFSServerNode::Start()
 // Add your additional DFSServerNode definitions here
 //
 
-::grpc::Status DFSServiceImpl::Store(::grpc::ServerContext *context, ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader, ::dfs_service::StoreResponse *response)
-{
+::grpc::Status DFSServiceImpl::Store(
+    ::grpc::ServerContext *context,
+    ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader,
+    ::dfs_service::StoreResponse *response){
+
     ::dfs_service::StoreRequestPacket payload;
 
     // the first payload must have the filename
@@ -159,13 +172,54 @@ void DFSServerNode::Start()
     file.open(filepath, std::fstream::out);
     if (!file.is_open()){
         return ::grpc::Status(
-            ::grpc::StatusCode::INVALID_ARGUMENT,
+            ::grpc::StatusCode::INTERNAL,
             "Fail to open file: " + std::string(strerror(errno)));
     }
 
     // now read subsequent payloads (should be type data) and write to file
     while (reader->Read(&payload)){
         file << payload.data();
+    }
+
+    file.close();
+    return Status::OK;
+}
+
+::grpc::Status DFSServiceImpl::Fetch(
+    ::grpc::ServerContext *context,
+    const ::dfs_service::FetchRequest *request,
+    ::grpc::ServerWriter<::dfs_service::FetchResponsePacket> *writer){
+    
+    std::string filename = request->filename();
+    if (filename.empty()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INVALID_ARGUMENT,
+            "Got empty file name.");
+    }
+
+    std::string filepath = this->mount_path + filename;
+    if(!std::filesystem::exists(filepath)){
+        return ::grpc::Status(
+            ::grpc::StatusCode::NOT_FOUND,
+            "Can't find " + filename); 
+    }
+
+    std::fstream file;
+    file.open(filepath, std::fstream::in);
+    if (!file.is_open()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INTERNAL,
+            "Fail to open file: " + std::string(strerror(errno)));
+    }
+
+    char file_buf[BUFFER_CAPACITY];
+    ::dfs_service::FetchResponsePacket payload;
+    while(1){
+        file.read(file_buf, BUFFER_CAPACITY);
+        size_t bytes_read = file.gcount();
+        payload.set_data(file_buf, bytes_read);
+        writer->Write(payload);
+        if(file.eof()){break;}
     }
 
     file.close();

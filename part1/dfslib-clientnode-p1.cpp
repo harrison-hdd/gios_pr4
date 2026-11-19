@@ -130,6 +130,41 @@ StatusCode DFSClientNodeP1::Fetch(const std::string &filename)
     // StatusCode::CANCELLED otherwise
     //
     //
+
+    ::grpc::ClientContext context;
+    context.set_deadline(
+        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
+    );
+
+    if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
+
+    ::dfs_service::FetchRequest request;
+    request.set_filename(filename);
+
+    std::unique_ptr< ::grpc::ClientReader< ::dfs_service::FetchResponsePacket>> reader =
+        this->service_stub->Fetch(&context, request);
+    
+    std::fstream file;
+    std::string filepath = this->mount_path + filename;
+    file.open(filepath, std::fstream::out);
+    if(!file.is_open()){
+        std::cerr << "Failed to open for write: " + filepath << std::endl;
+        return StatusCode::INTERNAL;
+    }
+
+    ::dfs_service::FetchResponsePacket payload;
+    while(reader->Read(&payload)){
+        file << payload.data();
+    }
+    file.close();
+
+    grpc::Status status = reader->Finish();
+
+    if(!status.ok()){
+        std::cerr << "Fetch() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
 StatusCode DFSClientNodeP1::Delete(const std::string &filename)
