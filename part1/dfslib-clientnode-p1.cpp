@@ -63,15 +63,12 @@ StatusCode DFSClientNodeP1::Store(const std::string &filename){
     // StatusCode::CANCELLED otherwise
     //
 
-    ::grpc::ClientContext context;
-    context.set_deadline(
-        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
-    );
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
     dfs_service::StoreResponse response;
 
     std::unique_ptr<grpc::ClientWriter<dfs_service::StoreRequestPacket>> writer =
-        this->service_stub->Store(&context, &response);
+        this->service_stub->Store(context.get(), &response);
 
     std::fstream file;
     std::string filepath = this->mount_path + filename;
@@ -131,10 +128,7 @@ StatusCode DFSClientNodeP1::Fetch(const std::string &filename)
     //
     //
 
-    ::grpc::ClientContext context;
-    context.set_deadline(
-        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
-    );
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
     if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
 
@@ -142,7 +136,7 @@ StatusCode DFSClientNodeP1::Fetch(const std::string &filename)
     request.set_filename(filename);
 
     std::unique_ptr< ::grpc::ClientReader< ::dfs_service::FetchResponsePacket>> reader =
-        this->service_stub->Fetch(&context, request);
+        this->service_stub->Fetch(context.get(), request);
     
     std::fstream file;
     std::string filepath = this->mount_path + filename;
@@ -184,10 +178,7 @@ StatusCode DFSClientNodeP1::Delete(const std::string &filename)
     // StatusCode::CANCELLED otherwise
     //
 
-    ::grpc::ClientContext context;
-    context.set_deadline(
-        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
-    );
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
     if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
 
@@ -196,7 +187,7 @@ StatusCode DFSClientNodeP1::Delete(const std::string &filename)
 
     google::protobuf::Empty response;
 
-    grpc::Status status = this->service_stub->Delete(&context, request, &response);
+    grpc::Status status = this->service_stub->Delete(context.get(), request, &response);
 
     if(!status.ok()){
         std::cerr << "Delete() error: " << status.error_message() << std::endl;
@@ -254,6 +245,14 @@ StatusCode DFSClientNodeP1::Stat(const std::string &filename, void *file_status)
     // StatusCode::CANCELLED otherwise
     //
     //
+}
+
+std::unique_ptr<::grpc::ClientContext> DFSClientNodeP1::__make_context(){
+    std::unique_ptr<::grpc::ClientContext> context = std::make_unique<::grpc::ClientContext>();
+    context->set_deadline(
+         std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
+    );
+    return context;
 }
 
 //

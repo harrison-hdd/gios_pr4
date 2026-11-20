@@ -92,5 +92,7 @@ public:
         // Add your additional declarations here
         //
 
+private:
+        std::unique_ptr<::grpc::ClientContext> __make_context();
 };
 #endif
