@@ -99,6 +99,12 @@ public:
         const ::dfs_service::FetchRequest* request,
         ::grpc::ServerWriter< ::dfs_service::FetchResponsePacket>* writer
     ) override;
+
+    virtual ::grpc::Status Delete(
+        ::grpc::ServerContext* context,
+        const ::dfs_service::DeleteRequest* request,
+        ::google::protobuf::Empty* response
+    ) override;
 };
 
 //
@@ -223,5 +229,36 @@ void DFSServerNode::Start()
     }
 
     file.close();
+    return Status::OK;
+}
+
+::grpc::Status DFSServiceImpl::Delete(
+    ::grpc::ServerContext *context,
+    const ::dfs_service::DeleteRequest *request,
+    ::google::protobuf::Empty *response){
+    
+ 
+    std::string filename = request->filename();
+    if (filename.empty()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INVALID_ARGUMENT,
+            "Got empty file name.");
+    }
+
+    std::string filepath = this->mount_path + filename;
+    if(!std::filesystem::exists(filepath)){
+        return ::grpc::Status(
+            ::grpc::StatusCode::NOT_FOUND,
+            "Can't find " + filename); 
+    }
+
+    std::error_code error;
+    if(!std::filesystem::remove(filepath, error)){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INTERNAL,
+            error.message()
+        );
+    }
+    
     return Status::OK;
 }

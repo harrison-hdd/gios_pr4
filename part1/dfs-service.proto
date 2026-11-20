@@ -1,5 +1,7 @@
 syntax = "proto3";
 
+import "google/protobuf/empty.proto";
+
 package dfs_service;
 
 service DFSService {
@@ -13,6 +15,7 @@ service DFSService {
     rpc Fetch(FetchRequest) returns (stream FetchResponsePacket) {}
 
     // 3. REQUIRED (Parts 1 & 2): A method to delete files from the server
+    rpc Delete(DeleteRequest) returns(google.protobuf.Empty) {}
 
     // 4. REQUIRED (Parts 1 & 2): A method to list all files on the server
 
@@ -42,4 +45,8 @@ message FetchRequest {
 
 message FetchResponsePacket {
     bytes data = 1;
+}
+
+message DeleteRequest {
+    string filename = 1;
 }

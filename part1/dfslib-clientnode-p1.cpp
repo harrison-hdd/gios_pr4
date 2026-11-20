@@ -183,6 +183,26 @@ StatusCode DFSClientNodeP1::Delete(const std::string &filename)
     // StatusCode::NOT_FOUND - if the file cannot be found on the server
     // StatusCode::CANCELLED otherwise
     //
+
+    ::grpc::ClientContext context;
+    context.set_deadline(
+        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
+    );
+
+    if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
+
+    ::dfs_service::DeleteRequest request;
+    request.set_filename(filename);
+
+    google::protobuf::Empty response;
+
+    grpc::Status status = this->service_stub->Delete(&context, request, &response);
+
+    if(!status.ok()){
+        std::cerr << "Delete() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
 StatusCode DFSClientNodeP1::List(std::map<std::string, int> *file_map, bool display)
