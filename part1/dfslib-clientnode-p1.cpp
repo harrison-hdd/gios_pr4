@@ -218,6 +218,26 @@ StatusCode DFSClientNodeP1::List(std::map<std::string, int> *file_map, bool disp
     // StatusCode::CANCELLED otherwise
     //
     //
+
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+    google::protobuf::Empty request;
+    dfs_service::ListResponse response;
+
+    grpc::Status status = this->service_stub->List(context.get(), request, &response);
+
+    if(!status.ok()){
+        std::cerr << "List() error: " << status.error_message() << std::endl;
+        return status.error_code();
+    }
+
+    for(const auto &[filename, last_modified_time]: response.file_stats()){
+        file_map->emplace(filename, last_modified_time);
+        if(display){
+            std::cout << filename << " " << last_modified_time << std::endl;
+        }
+    }
+
+    return StatusCode::OK;
 }
 
 StatusCode DFSClientNodeP1::Stat(const std::string &filename, void *file_status)

@@ -100,10 +100,16 @@ public:
         ::grpc::ServerWriter< ::dfs_service::FetchResponsePacket>* writer
     ) override;
 
-    virtual ::grpc::Status Delete(
+    ::grpc::Status Delete(
         ::grpc::ServerContext* context,
         const ::dfs_service::DeleteRequest* request,
         ::google::protobuf::Empty* response
+    ) override;
+
+    ::grpc::Status List(
+        ::grpc::ServerContext* context,
+        const ::google::protobuf::Empty* request,
+        ::dfs_service::ListResponse* response
     ) override;
 };
 
@@ -260,5 +266,35 @@ void DFSServerNode::Start()
         );
     }
     
+    return Status::OK;
+}
+
+::grpc::Status DFSServiceImpl::List(
+    ::grpc::ServerContext *context,
+    const ::google::protobuf::Empty *request,
+    ::dfs_service::ListResponse *response){
+
+    std::filesystem::directory_iterator dir_iter{this->mount_path};
+
+    for(const std::filesystem::directory_entry &entry: dir_iter){
+        if(!std::filesystem::is_regular_file(entry.path())){
+            continue;
+        }
+
+        struct stat st;
+        if(stat(entry.path().c_str(), &st) < 0){
+            return ::grpc::Status(
+                ::grpc::StatusCode::INTERNAL,
+                "List() error" + std::string(strerror(errno))
+            );
+        }
+        int64_t last_modified_time = st.st_mtim.tv_sec;
+
+        response->mutable_file_stats()->emplace(
+            entry.path().filename().c_str(),
+            last_modified_time
+        );
+    }
+
     return Status::OK;
 }

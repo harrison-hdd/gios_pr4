@@ -18,6 +18,7 @@ service DFSService {
     rpc Delete(DeleteRequest) returns(google.protobuf.Empty) {}
 
     // 4. REQUIRED (Parts 1 & 2): A method to list all files on the server
+    rpc List(google.protobuf.Empty) returns (ListResponse) {}
 
     // 5. REQUIRED (Parts 1 & 2): A method to get the status of a file on the server
 
@@ -49,4 +50,8 @@ message FetchResponsePacket {
 
 message DeleteRequest {
     string filename = 1;
+}
+
+message ListResponse{
+    map<string, int64> file_stats = 1;
 }
