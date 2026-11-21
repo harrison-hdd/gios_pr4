@@ -21,6 +21,7 @@ service DFSService {
     rpc List(google.protobuf.Empty) returns (ListResponse) {}
 
     // 5. REQUIRED (Parts 1 & 2): A method to get the status of a file on the server
+    rpc Stat(StatRequest) returns (StatResponse) {}
 
     // 7. Any other methods you deem necessary to complete the tasks of this assignment
 
@@ -53,5 +54,15 @@ message DeleteRequest {
 }
 
 message ListResponse{
+    // filename -> last modified time (UNIX epoch)
     map<string, int64> file_stats = 1;
+}
+
+message StatRequest {
+    string filename = 1;
+}
+
+message StatResponse {
+    int64 size = 1;
+    int64 last_modified_time = 2;
 }

@@ -265,6 +265,23 @@ StatusCode DFSClientNodeP1::Stat(const std::string &filename, void *file_status)
     // StatusCode::CANCELLED otherwise
     //
     //
+
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+
+    ::dfs_service::StatRequest request;
+    request.set_filename(filename);
+
+    ::dfs_service::StatResponse response;
+   
+    ::grpc::Status status = this->service_stub->Stat(context.get(), request, &response);
+    if(!status.ok()){
+        std::cerr << "Stat() error: " << status.error_message() << std::endl;
+        return status.error_code();
+    }
+
+    // USE RESULT HERE
+
+    return StatusCode::OK;
 }
 
 std::unique_ptr<::grpc::ClientContext> DFSClientNodeP1::__make_context(){

@@ -111,6 +111,12 @@ public:
         const ::google::protobuf::Empty* request,
         ::dfs_service::ListResponse* response
     ) override;
+
+    ::grpc::Status Stat(
+        ::grpc::ServerContext* context,
+        const ::dfs_service::StatRequest* request,
+        ::dfs_service::StatResponse* response
+    ) override;
 };
 
 //
@@ -202,7 +208,7 @@ void DFSServerNode::Start()
     const ::dfs_service::FetchRequest *request,
     ::grpc::ServerWriter<::dfs_service::FetchResponsePacket> *writer){
     
-    std::string filename = request->filename();
+    const std::string &filename = request->filename();
     if (filename.empty()){
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
@@ -244,7 +250,7 @@ void DFSServerNode::Start()
     ::google::protobuf::Empty *response){
     
  
-    std::string filename = request->filename();
+    const std::string &filename = request->filename();
     if (filename.empty()){
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
@@ -295,6 +301,39 @@ void DFSServerNode::Start()
             last_modified_time
         );
     }
+
+    return Status::OK;
+}
+
+::grpc::Status DFSServiceImpl::Stat(
+    ::grpc::ServerContext *context,
+    const ::dfs_service::StatRequest *request,
+    ::dfs_service::StatResponse *response){
+
+    const std::string &filename = request->filename();
+    if(filename.empty()){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INVALID_ARGUMENT,
+            "Got empty file name.");
+    }
+
+    std::string filepath = this->mount_path + filename;
+    if(!std::filesystem::exists(filepath)){
+        return ::grpc::Status(
+            ::grpc::StatusCode::NOT_FOUND,
+            "Can't find " + filename); 
+    }
+
+    struct stat st;
+    if(stat(filepath.c_str(), &st) < 0){
+        return ::grpc::Status(
+                ::grpc::StatusCode::INTERNAL,
+                "Stat() error" + std::string(strerror(errno))
+            );
+    }
+
+    response->set_size(st.st_size);
+    response->set_last_modified_time(st.st_mtim.tv_sec);
 
     return Status::OK;
 }
