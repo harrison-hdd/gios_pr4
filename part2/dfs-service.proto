@@ -28,6 +28,8 @@ service DFSService {
     //                            attribute information. The expected attribute information should include name,
     //                            size, and modified time.
 
+    rpc CallbackList(CallbackListRequest) returns (CallbackListResponse) {}
+
     // 7. REQUIRED (Part 2 only): A method to delete a file from the server
     rpc Delete(DeleteRequest) returns(google.protobuf.Empty) {}
 
@@ -78,4 +80,18 @@ message StatResponse {
 
 message WriteAccessRequest {
     string filename = 1;
+}
+
+message FileAttributes {
+    string filename = 1;
+    int64 size = 2;
+    int64 last_modified_time = 3;
+}
+
+message CallbackListResponse {
+    repeated FileAttributes file_list = 1;
+}
+
+message CallbackListRequest {
+    string name = 1;
 }
