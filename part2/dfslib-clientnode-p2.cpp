@@ -95,6 +95,46 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename) {
     //
     //
 
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+
+    dfs_service::StoreResponse response;
+
+    std::unique_ptr<grpc::ClientWriter<dfs_service::StoreRequestPacket>> writer =
+        this->service_stub->Store(context.get(), &response);
+
+    std::fstream file;
+    std::string filepath = this->mount_path + filename;
+    file.open(filepath, std::fstream::in);
+    if (!file.is_open())
+    {
+        std::cerr << "Store() - Failed to open file: " << strerror(errno) << std::endl;
+        return StatusCode::INVALID_ARGUMENT;
+    }
+
+    dfs_service::StoreRequestPacket payload;
+    payload.set_filename(filename);
+    writer->Write(payload);
+
+    char file_buf[BUFFER_CAPACITY];
+    
+    while(1){
+        file.read(file_buf, BUFFER_CAPACITY);
+        size_t bytes_read = file.gcount();
+        payload.set_data(file_buf, bytes_read);
+        writer->Write(payload);
+        if (file.eof()){ break; }
+    }
+    file.close();
+    writer->WritesDone();
+
+    ::grpc::Status status = writer->Finish();
+
+    if (!status.ok())
+    {
+        std::cerr << "Store() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
 
@@ -121,6 +161,38 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename) {
     //
     // Hint: You may want to match the mtime on local files to the server's mtime
     //
+
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+
+    if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
+
+    ::dfs_service::FetchRequest request;
+    request.set_filename(filename);
+
+    std::unique_ptr< ::grpc::ClientReader< ::dfs_service::FetchResponsePacket>> reader =
+        this->service_stub->Fetch(context.get(), request);
+    
+    std::fstream file;
+    std::string filepath = this->mount_path + filename;
+    file.open(filepath, std::fstream::out);
+    if(!file.is_open()){
+        std::cerr << "Failed to open for write: " + filepath << std::endl;
+        return StatusCode::INTERNAL;
+    }
+
+    ::dfs_service::FetchResponsePacket payload;
+    while(reader->Read(&payload)){
+        file << payload.data();
+    }
+    file.close();
+
+    grpc::Status status = reader->Finish();
+
+    if(!status.ok()){
+        std::cerr << "Fetch() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
 grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename) {
@@ -145,6 +217,22 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename) {
     //
     //
 
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+
+    if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
+
+    ::dfs_service::DeleteRequest request;
+    request.set_filename(filename);
+
+    google::protobuf::Empty response;
+
+    grpc::Status status = this->service_stub->Delete(context.get(), request, &response);
+
+    if(!status.ok()){
+        std::cerr << "Delete() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
 grpc::StatusCode DFSClientNodeP2::List(std::map<std::string,int>* file_map, bool display) {
@@ -165,6 +253,26 @@ grpc::StatusCode DFSClientNodeP2::List(std::map<std::string,int>* file_map, bool
     // StatusCode::CANCELLED otherwise
     //
     //
+
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+    google::protobuf::Empty request;
+    dfs_service::ListResponse response;
+
+    grpc::Status status = this->service_stub->List(context.get(), request, &response);
+
+    if(!status.ok()){
+        std::cerr << "List() error: " << status.error_message() << std::endl;
+        return status.error_code();
+    }
+
+    for(const auto &[filename, last_modified_time]: response.file_stats()){
+        file_map->emplace(filename, last_modified_time);
+        if(display){
+            std::cout << filename << " " << last_modified_time << std::endl;
+        }
+    }
+
+    return StatusCode::OK;
 }
 
 grpc::StatusCode DFSClientNodeP2::Stat(const std::string &filename, void* file_status) {
@@ -186,6 +294,23 @@ grpc::StatusCode DFSClientNodeP2::Stat(const std::string &filename, void* file_s
     // StatusCode::CANCELLED otherwise
     //
     //
+
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+
+    ::dfs_service::StatRequest request;
+    request.set_filename(filename);
+
+    ::dfs_service::StatResponse response;
+   
+    ::grpc::Status status = this->service_stub->Stat(context.get(), request, &response);
+    if(!status.ok()){
+        std::cerr << "Stat() error: " << status.error_message() << std::endl;
+        return status.error_code();
+    }
+
+    // USE RESULT HERE
+
+    return StatusCode::OK;
 }
 
 void DFSClientNodeP2::InotifyWatcherCallback(std::function<void()> callback) {
@@ -326,3 +451,10 @@ void DFSClientNodeP2::InitCallbackList() {
 // Add any additional code you need to here
 //
 
+std::unique_ptr<::grpc::ClientContext> DFSClientNodeP2::__make_context(){
+    std::unique_ptr<::grpc::ClientContext> context = std::make_unique<::grpc::ClientContext>();
+    context->set_deadline(
+         std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
+    );
+    return context;
+}

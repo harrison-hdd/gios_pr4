@@ -26,6 +26,8 @@
 #define DFS_I_EVENT_SIZE (sizeof(struct inotify_event))
 #define DFS_I_BUFFER_SIZE (1024 * (DFS_I_EVENT_SIZE + 16))
 
+#define BUFFER_CAPACITY 4096
+
 /** A file descriptor type **/
 typedef int FileDescriptor;
 

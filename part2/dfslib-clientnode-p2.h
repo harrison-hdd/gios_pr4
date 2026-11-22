@@ -142,6 +142,7 @@ public:
     // You may add any additional declarations of methods or variables that you need here.
     //
 
-
+private:
+    std::unique_ptr<::grpc::ClientContext> __make_context();
 };
 #endif
