@@ -1,5 +1,6 @@
 #include <map>
 #include <mutex>
+#include <condition_variable>
 #include <shared_mutex>
 #include <chrono>
 #include <cstdio>
@@ -81,6 +82,8 @@ private:
     /** Mutex for managing the queue requests **/
     std::mutex queue_mutex;
 
+    std::condition_variable queue_pop_cond;
+
     /** The vector of queued tags used to manage asynchronous requests **/
     std::vector<QueueRequest<FileRequestType, FileListResponseType>> queued_tags;
 
@@ -140,7 +143,7 @@ public:
 
         std::lock_guard<std::mutex> lock(queue_mutex);
         this->queued_tags.emplace_back(context, request, response, cq, tag);
-
+        queue_pop_cond.notify_one();
     }
 
     /**
@@ -190,8 +193,8 @@ public:
             // Guarded section for queue
             {
                 dfs_log(LL_DEBUG2) << "Waiting for queue guard";
-                std::lock_guard<std::mutex> lock(queue_mutex);
-
+                std::unique_lock<std::mutex> lock(queue_mutex);
+                queue_pop_cond.wait(lock, [this]{ return !(this->queued_tags.empty()); });
 
                 for(QueueRequest<FileRequestType, FileListResponseType>& queue_request : this->queued_tags) {
                     this->RequestCallbackList(queue_request.context, queue_request.request,
