@@ -83,13 +83,12 @@ message WriteAccessRequest {
 }
 
 message FileAttributes {
-    string filename = 1;
-    int64 size = 2;
-    int64 last_modified_time = 3;
+    int64 size = 1;
+    int64 last_modified_time = 2;
 }
 
 message CallbackListResponse {
-    repeated FileAttributes file_list = 1;
+    map<string, FileAttributes> data = 1;
 }
 
 message CallbackListRequest {

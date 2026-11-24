@@ -408,6 +408,14 @@ void DFSClientNodeP2::HandleCallbackList() {
                 //
 
 
+                for(const auto &[filename, file_attrs]: call_data->reply.data()){
+                    dfs_log(LL_DEBUG3) << "filename=" << filename
+                                       << "    "
+                                       << "size=" << file_attrs.size()
+                                       << "    "
+                                       << "last_modified_time=" << file_attrs.last_modified_time();
+                }
+
 
             } else {
                 dfs_log(LL_ERROR) << "Status was not ok. Will try again in " << DFS_RESET_TIMEOUT << " milliseconds.";

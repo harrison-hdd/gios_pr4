@@ -171,6 +171,27 @@ public:
         // is aware of. The client will then need to make the appropriate calls based on those changes.
         //
 
+        std::filesystem::directory_iterator dir_iter{this->mount_path};
+
+        for(const std::filesystem::directory_entry &entry: dir_iter){
+            if(!std::filesystem::is_regular_file(entry.path())){
+                continue;
+            }
+
+            struct stat st;
+            if(stat(entry.path().c_str(), &st) < 0){
+                std::cerr << "ProcessCallback() stat() error: " << strerror(errno) << std::endl;
+                continue;
+            }
+
+            dfs_service::FileAttributes file_attrs;
+            file_attrs.set_size(st.st_size);
+            file_attrs.set_last_modified_time(st.st_mtime);
+            response->mutable_data()->emplace(
+                entry.path().filename().c_str(),
+                file_attrs
+            );
+        }
     }
 
     /**
