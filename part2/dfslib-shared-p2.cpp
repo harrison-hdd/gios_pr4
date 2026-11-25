@@ -23,3 +23,7 @@ dfs_log_level_e DFS_LOG_LEVEL = LL_ERROR;
 // Just be aware they are always submitted, so they should
 // be compilable.
 //
+
+std::int64_t nanosecond_timestamp(const struct stat &st){
+    return (st.st_mtim.tv_sec * NANOSECONDS_PER_SECOND) + st.st_mtim.tv_nsec;
+}

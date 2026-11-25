@@ -562,8 +562,6 @@ std::unique_ptr<::grpc::ClientContext> DFSClientNodeP2::__make_context()
 
 void DFSClientNodeP2::__reconcile(const FileListResponseType &server_dir_list){
 
-    // sleep(5); //hdo_todo
-
     std::filesystem::directory_iterator local_dir_iter{this->mount_path};
 
     std::unordered_map<std::string, ::dfs_service::FileAttribute> local_dir_list;
@@ -571,10 +569,12 @@ void DFSClientNodeP2::__reconcile(const FileListResponseType &server_dir_list){
         const std::string &filename = entry.path().filename();
 
         struct stat st;
-        stat(entry.path().c_str(), &st);
+        if(stat(entry.path().c_str(), &st) < 0){
+            std::cerr << "__reconcile() stat(): " << strerror(errno) << std::endl;
+        }
         ::dfs_service::FileAttribute file_attr;
         file_attr.set_size(st.st_size);
-        file_attr.set_last_modified_time(st.st_mtim.tv_nsec);
+        file_attr.set_last_modified_time(nanosecond_timestamp(st));
         file_attr.set_checksum(
             dfs_file_checksum(entry.path().c_str(), &(this->crc_table))
         );

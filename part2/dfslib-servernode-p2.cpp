@@ -196,7 +196,7 @@ public:
 
             dfs_service::FileAttribute file_attr;
             file_attr.set_size(st.st_size);
-            file_attr.set_last_modified_time(st.st_mtim.tv_nsec);
+            file_attr.set_last_modified_time(nanosecond_timestamp(st));
             file_attr.set_checksum(
                 dfs_file_checksum(entry.path().c_str(), &(this->crc_table))
             );

@@ -27,6 +27,8 @@
 #define DFS_I_EVENT_SIZE (sizeof(struct inotify_event))
 #define DFS_I_BUFFER_SIZE (1024 * (DFS_I_EVENT_SIZE + 16))
 
+#define NANOSECONDS_PER_SECOND 1e9
+
 #define BUFFER_CAPACITY 4096
 
 /** A file descriptor type **/
@@ -59,6 +61,8 @@ struct EventStruct {
 // Add any additional shared code here
 //
 
+
+std::int64_t nanosecond_timestamp (const struct stat &st);
 
 #endif
 
