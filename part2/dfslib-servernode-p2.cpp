@@ -348,7 +348,7 @@ void DFSServerNode::Start()
 
     ::dfs_service::StoreRequestPacket payload;
 
-    // the first payload must have the filename
+    // the first payload must have the file attribute
     reader->Read(&payload);
     if (!payload.has_file_attribute())
     {
@@ -406,12 +406,20 @@ void DFSServerNode::Start()
             "Got empty file name.");
     }
 
-    std::string filepath = this->mount_path + filename;
+    std::string filepath = this->WrapPath(filename);
     if (!std::filesystem::exists(filepath))
     {
         return ::grpc::Status(
             ::grpc::StatusCode::NOT_FOUND,
             "Can't find " + filename);
+    }
+
+    std::uint32_t checksum = request->checksum();
+    if(checksum == dfs_file_checksum(filepath, &(this->crc_table))){
+        return ::grpc::Status(
+            ::grpc::StatusCode::ALREADY_EXISTS,
+            "File content already up-to-date"
+        );
     }
 
     std::fstream file;

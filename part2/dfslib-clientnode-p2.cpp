@@ -224,12 +224,15 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
 
     ::dfs_service::FetchRequest request;
     request.set_filename(filename);
+    std::string filepath = this->WrapPath(filename);
+    request.set_checksum(
+        dfs_file_checksum(filepath, &(this->crc_table))
+    );
 
     std::unique_ptr<::grpc::ClientReader<::dfs_service::FetchResponsePacket>> reader =
         this->service_stub->Fetch(context.get(), request);
 
     std::fstream file;
-    std::string filepath = this->mount_path + filename;
     file.open(filepath, std::fstream::out);
     if (!file.is_open())
     {

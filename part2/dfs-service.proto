@@ -58,6 +58,7 @@ message StoreResponse {
 
 message FetchRequest {
     string filename = 1;
+    uint32 checksum = 2;
 }
 
 message FetchResponsePacket {
