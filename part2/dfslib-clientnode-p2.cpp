@@ -76,6 +76,25 @@ grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename
     return status.error_code();
 }
 
+grpc::StatusCode DFSClientNodeP2::ReleaseWriteAccess(const std::string &filename)
+{
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+    dfs_service::ReleaseWriteAccessRequest request;
+    request.set_filename(filename);
+    request.set_client_id(this->client_id);
+
+    google::protobuf::Empty response;
+
+    grpc::Status status = this->service_stub->ReleaseWriteAccess(context.get(), request, &response);
+
+    if (!status.ok())
+    {
+        std::cerr << "ReleaseWriteAccess() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
+}
+
 grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
 {
 
@@ -104,9 +123,21 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     //
     //
 
+    grpc::StatusCode request_lock_status_code = this->RequestWriteAccess(filename);
+    if(request_lock_status_code != grpc::StatusCode::OK){
+        return request_lock_status_code;
+    }
+
+    grpc::StatusCode result;
+
     std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
     dfs_service::StoreResponse response;
+
+    dfs_service::StoreRequestPacket payload;
+
+    ::grpc::Status status;
+
 
     std::unique_ptr<grpc::ClientWriter<dfs_service::StoreRequestPacket>> writer =
         this->service_stub->Store(context.get(), &response);
@@ -117,10 +148,10 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     if (!file.is_open())
     {
         std::cerr << "Store() - Failed to open file: " << strerror(errno) << std::endl;
-        return StatusCode::INVALID_ARGUMENT;
+        result = StatusCode::INVALID_ARGUMENT;
+        goto cleanup;
     }
 
-    dfs_service::StoreRequestPacket payload;
     payload.set_filename(filename);
     writer->Write(payload);
 
@@ -140,14 +171,19 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     file.close();
     writer->WritesDone();
 
-    ::grpc::Status status = writer->Finish();
+    status = writer->Finish();
 
     if (!status.ok())
     {
         std::cerr << "Store() error: " << status.error_message() << std::endl;
     }
 
-    return status.error_code();
+    result = status.error_code();
+    goto cleanup;
+
+cleanup:
+    this->ReleaseWriteAccess(filename);
+    return result;
 }
 
 grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
@@ -244,6 +280,13 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename)
         return StatusCode::INVALID_ARGUMENT;
     }
 
+    grpc::StatusCode request_lock_status_code = this->RequestWriteAccess(filename);
+    if(request_lock_status_code != grpc::StatusCode::OK){
+        return request_lock_status_code;
+    }
+
+    grpc::StatusCode result;
+
     ::dfs_service::DeleteRequest request;
     request.set_filename(filename);
 
@@ -256,7 +299,11 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename)
         std::cerr << "Delete() error: " << status.error_message() << std::endl;
     }
 
-    return status.error_code();
+    result = status.error_code();
+
+cleanup:
+    this->ReleaseWriteAccess(filename);
+    return result;
 }
 
 grpc::StatusCode DFSClientNodeP2::List(std::map<std::string, int> *file_map, bool display)

@@ -35,7 +35,7 @@ service DFSService {
 
     // 8. Any other methods you deem necessary to complete the tasks of this assignment
 
-
+    rpc ReleaseWriteAccess(ReleaseWriteAccessRequest) returns (google.protobuf.Empty) {}
 }
 
 // Add your message types here
@@ -90,9 +90,15 @@ message FileAttribute {
 }
 
 message CallbackListResponse {
+    // filename -> FileAttribute
     map<string, FileAttribute> data = 1;
 }
 
 message CallbackListRequest {
     string name = 1;
+}
+
+message ReleaseWriteAccessRequest {
+    string filename = 1;
+    string client_id = 2;
 }

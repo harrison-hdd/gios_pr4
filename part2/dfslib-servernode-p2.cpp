@@ -286,6 +286,12 @@ public:
         ::grpc::ServerContext *context,
         const ::dfs_service::WriteAccessRequest *request,
         ::google::protobuf::Empty *response) override;
+
+    ::grpc::Status ReleaseWriteAccess(
+        ::grpc::ServerContext* context,
+        const ::dfs_service::ReleaseWriteAccessRequest* request,
+        ::google::protobuf::Empty* response
+    ) override;
 };
 
 //
@@ -561,4 +567,39 @@ void DFSServerNode::Start()
     return ::grpc::Status(
         ::grpc::StatusCode::RESOURCE_EXHAUSTED,
         "Lock is held by another client");
+}
+
+::grpc::Status DFSServiceImpl::ReleaseWriteAccess(
+    ::grpc::ServerContext *context,
+    const ::dfs_service::ReleaseWriteAccessRequest *request,
+    ::google::protobuf::Empty *response)
+{
+    std::lock_guard<std::mutex> lock(this->write_locks_mutex);
+
+    const std::string &filename = request->filename();
+    const std::string &client_id = request->client_id();
+
+    std::unordered_map<std::string, std::string>::iterator iter =
+        write_locks.find(filename);
+
+    if (iter == write_locks.end()){
+        // nobody's holding the lock. just return OK
+        return ::grpc::Status::OK;
+    }
+
+    // someone's holding the lock
+    const std::string &lock_holder_id = iter->second;
+
+    if (lock_holder_id == client_id)
+    {
+        // the client holds the lock, release it
+        write_locks.erase(filename);
+        return ::grpc::Status::OK;
+    }
+
+    // someone else is holding the lock. don't release it. return PERMISSION_DENIED
+    return ::grpc::Status(
+        ::grpc::StatusCode::PERMISSION_DENIED,
+        "Lock is held by another client"
+    );
 }

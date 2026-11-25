@@ -55,6 +55,13 @@ public:
     grpc::StatusCode RequestWriteAccess(const std::string& filename) override ;
 
     /**
+     * Release write access to the server
+     *
+     * @param filename
+     */
+    grpc::StatusCode ReleaseWriteAccess(const std::string& filename);
+
+    /**
      * Store a file from the mount path on to the RPC server
      *
      * @param filename
