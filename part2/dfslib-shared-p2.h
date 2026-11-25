@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <sys/stat.h>
+#include <unordered_map>
 
 #include "src/dfs-utils.h"
 #include "proto-src/dfs-service.grpc.pb.h"

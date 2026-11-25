@@ -87,6 +87,11 @@ private:
     /** The vector of queued tags used to manage asynchronous requests **/
     std::vector<QueueRequest<FileRequestType, FileListResponseType>> queued_tags;
 
+    /** Mutex for managing write locks */
+    std::mutex write_locks_mutex;
+
+    /** filename -> client_id. tracks which clients hold which files */
+    std::unordered_map<std::string, std::string> write_locks;
 
     /**
      * Prepend the mount path to the filename.
@@ -269,6 +274,12 @@ public:
         ::grpc::ServerContext* context,
         const ::dfs_service::StatRequest* request,
         ::dfs_service::StatResponse* response
+    ) override;
+
+    ::grpc::Status RequestWriteAccess(
+        ::grpc::ServerContext* context,
+        const ::dfs_service::WriteAccessRequest* request,
+        ::google::protobuf::Empty* response
     ) override;
 };
 
@@ -490,4 +501,37 @@ void DFSServerNode::Start() {
     response->set_last_modified_time(st.st_mtim.tv_sec);
 
     return Status::OK;
+}
+
+::grpc::Status DFSServiceImpl::RequestWriteAccess(
+    ::grpc::ServerContext *context,
+    const ::dfs_service::WriteAccessRequest *request,
+    ::google::protobuf::Empty *response){
+    
+    std::lock_guard<std::mutex> lock(this->write_locks_mutex);
+    const std::string &filename = request->filename();
+    const std::string &client_id = request->client_id();
+
+    std::unordered_map<std::string, std::string>::iterator iter =
+        write_locks.find(filename);
+
+    if(iter == write_locks.end()){
+        // nobody's holding the lock. give it to the client
+        write_locks.emplace(filename, client_id);
+        return ::grpc::Status::OK;
+    }
+
+    // someone's holding the lock
+    const std::string &lock_holder_id = iter->second;
+
+    if(lock_holder_id == client_id){
+        // the lock is held be the same client. return OK
+        return ::grpc::Status::OK;
+    }
+
+    // lock is held by someone else. return a RESOURCE_EXHAUSTED error
+    return ::grpc::Status(
+        ::grpc::StatusCode::RESOURCE_EXHAUSTED,
+        "Lock is held by another client"
+    );
 }

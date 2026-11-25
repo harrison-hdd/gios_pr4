@@ -66,6 +66,20 @@ grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename
     //
     //
 
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+    dfs_service::WriteAccessRequest request;
+    request.set_filename(filename);
+    request.set_client_id(this->client_id);
+
+    google::protobuf::Empty response;
+
+    grpc::Status status = this->service_stub->RequestWriteAccess(context.get(), request, &response);
+
+    if(!status.ok()){
+        std::cerr << "RequestWriteAccess() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
 }
 
 grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename) {
