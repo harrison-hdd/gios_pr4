@@ -152,7 +152,11 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
         goto cleanup;
     }
 
-    payload.set_filename(filename);
+
+    payload.mutable_file_attribute()->set_filename(filename);
+    payload.mutable_file_attribute()->set_checksum(
+        dfs_file_checksum(filepath, &(this->crc_table))
+    );
     writer->Write(payload);
 
     char file_buf[BUFFER_CAPACITY];
@@ -162,8 +166,8 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
         file.read(file_buf, BUFFER_CAPACITY);
         size_t bytes_read = file.gcount();
         payload.set_data(file_buf, bytes_read);
-        writer->Write(payload);
-        if (file.eof())
+        bool write_ok = writer->Write(payload);
+        if (!write_ok || file.eof())
         {
             break;
         }

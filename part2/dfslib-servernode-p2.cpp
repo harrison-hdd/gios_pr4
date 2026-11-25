@@ -350,13 +350,13 @@ void DFSServerNode::Start()
 
     // the first payload must have the filename
     reader->Read(&payload);
-    if (!payload.has_filename())
+    if (!payload.has_file_attribute())
     {
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
-            "The first payload must be the file name.");
+            "The first payload must be the file attribute.");
     }
-    const std::string &filename = payload.filename();
+    const std::string &filename = payload.file_attribute().filename();
     if (filename.empty())
     {
         return ::grpc::Status(
@@ -364,8 +364,16 @@ void DFSServerNode::Start()
             "Got empty file name.");
     }
 
+    const std::uint32_t checksum = payload.file_attribute().checksum();
+    std::string filepath = this->WrapPath(filename);
+    if(checksum == dfs_file_checksum(filepath, &(this->crc_table))){
+        return ::grpc::Status(
+            ::grpc::StatusCode::ALREADY_EXISTS,
+            "File content already up-to-date"
+        );
+    }
+
     std::fstream file;
-    std::string filepath = this->mount_path + filename;
     file.open(filepath, std::fstream::out);
     if (!file.is_open())
     {

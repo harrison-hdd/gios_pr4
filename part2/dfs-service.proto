@@ -40,10 +40,14 @@ service DFSService {
 
 // Add your message types here
 
+message StoreRequestFileAttribute {
+    string filename = 1;
+    uint32 checksum = 2;
+}
 
 message StoreRequestPacket {
     oneof store_request_data {
-        string filename = 1;
+        StoreRequestFileAttribute file_attribute = 1;
         bytes data = 2;
     }
 }
