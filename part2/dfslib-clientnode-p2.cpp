@@ -467,6 +467,8 @@ void DFSClientNodeP2::HandleCallbackList()
             // Consider adding a critical section or RAII style lock here
             //
 
+            std::lock_guard<std::mutex> lock(this->mount_path_mutex);
+
             // The tag is the memory location of the call_data object
             AsyncClientData<FileListResponseType> *call_data = static_cast<AsyncClientData<FileListResponseType> *>(tag);
 
@@ -559,6 +561,9 @@ std::unique_ptr<::grpc::ClientContext> DFSClientNodeP2::__make_context()
 }
 
 void DFSClientNodeP2::__reconcile(const FileListResponseType &server_dir_list){
+
+    // sleep(5); //hdo_todo
+
     std::filesystem::directory_iterator local_dir_iter{this->mount_path};
 
     std::unordered_map<std::string, ::dfs_service::FileAttribute> local_dir_list;
