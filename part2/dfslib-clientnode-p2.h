@@ -13,6 +13,16 @@
 #include "src/dfslibx-clientnode-p2.h"
 #include "proto-src/dfs-service.grpc.pb.h"
 
+//
+// STUDENT INSTRUCTION:
+//
+// Change these "using" aliases to the specific
+// message types you are using to indicate
+// a file request and a listing of files from the server.
+//
+using FileRequestType = ::dfs_service::CallbackListRequest;
+using FileListResponseType = ::dfs_service::CallbackListResponse;
+
 class DFSClientNodeP2 : public DFSClientNode {
 
 public:
@@ -143,6 +153,11 @@ public:
     //
 
 private:
+    // any changes to files in mount_path must acquire this mutex first
+    std::mutex mount_path_mutex;
+
     std::unique_ptr<::grpc::ClientContext> __make_context();
+
+    void __reconcile(const FileListResponseType& server_dir_list);
 };
 #endif

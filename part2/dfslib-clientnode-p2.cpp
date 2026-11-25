@@ -24,29 +24,22 @@
 #include "dfslib-clientnode-p2.h"
 #include "proto-src/dfs-service.grpc.pb.h"
 
-using grpc::Status;
 using grpc::Channel;
-using grpc::StatusCode;
-using grpc::ClientWriter;
-using grpc::ClientReader;
 using grpc::ClientContext;
+using grpc::ClientReader;
+using grpc::ClientWriter;
+using grpc::Status;
+using grpc::StatusCode;
 
 extern dfs_log_level_e DFS_LOG_LEVEL;
 
-//
-// STUDENT INSTRUCTION:
-//
-// Change these "using" aliases to the specific
-// message types you are using to indicate
-// a file request and a listing of files from the server.
-//
-using FileRequestType = ::dfs_service::CallbackListRequest;
-using FileListResponseType = ::dfs_service::CallbackListResponse;
+
 
 DFSClientNodeP2::DFSClientNodeP2() : DFSClientNode() {}
 DFSClientNodeP2::~DFSClientNodeP2() {}
 
-grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename) {
+grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -75,14 +68,16 @@ grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename
 
     grpc::Status status = this->service_stub->RequestWriteAccess(context.get(), request, &response);
 
-    if(!status.ok()){
+    if (!status.ok())
+    {
         std::cerr << "RequestWriteAccess() error: " << status.error_message() << std::endl;
     }
 
     return status.error_code();
 }
 
-grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename) {
+grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -130,13 +125,17 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename) {
     writer->Write(payload);
 
     char file_buf[BUFFER_CAPACITY];
-    
-    while(1){
+
+    while (1)
+    {
         file.read(file_buf, BUFFER_CAPACITY);
         size_t bytes_read = file.gcount();
         payload.set_data(file_buf, bytes_read);
         writer->Write(payload);
-        if (file.eof()){ break; }
+        if (file.eof())
+        {
+            break;
+        }
     }
     file.close();
     writer->WritesDone();
@@ -151,8 +150,8 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename) {
     return status.error_code();
 }
 
-
-grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename) {
+grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -178,38 +177,45 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename) {
 
     std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
-    if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
+    if (filename.empty())
+    {
+        return StatusCode::INVALID_ARGUMENT;
+    }
 
     ::dfs_service::FetchRequest request;
     request.set_filename(filename);
 
-    std::unique_ptr< ::grpc::ClientReader< ::dfs_service::FetchResponsePacket>> reader =
+    std::unique_ptr<::grpc::ClientReader<::dfs_service::FetchResponsePacket>> reader =
         this->service_stub->Fetch(context.get(), request);
-    
+
     std::fstream file;
     std::string filepath = this->mount_path + filename;
     file.open(filepath, std::fstream::out);
-    if(!file.is_open()){
+    if (!file.is_open())
+    {
         std::cerr << "Failed to open for write: " + filepath << std::endl;
         return StatusCode::INTERNAL;
     }
 
     ::dfs_service::FetchResponsePacket payload;
-    while(reader->Read(&payload)){
+    while (reader->Read(&payload))
+    {
         file << payload.data();
     }
     file.close();
 
     grpc::Status status = reader->Finish();
 
-    if(!status.ok()){
+    if (!status.ok())
+    {
         std::cerr << "Fetch() error: " << status.error_message() << std::endl;
     }
 
     return status.error_code();
 }
 
-grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename) {
+grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -233,7 +239,10 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename) {
 
     std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
-    if(filename.empty()){ return StatusCode::INVALID_ARGUMENT; }
+    if (filename.empty())
+    {
+        return StatusCode::INVALID_ARGUMENT;
+    }
 
     ::dfs_service::DeleteRequest request;
     request.set_filename(filename);
@@ -242,14 +251,16 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename) {
 
     grpc::Status status = this->service_stub->Delete(context.get(), request, &response);
 
-    if(!status.ok()){
+    if (!status.ok())
+    {
         std::cerr << "Delete() error: " << status.error_message() << std::endl;
     }
 
     return status.error_code();
 }
 
-grpc::StatusCode DFSClientNodeP2::List(std::map<std::string,int>* file_map, bool display) {
+grpc::StatusCode DFSClientNodeP2::List(std::map<std::string, int> *file_map, bool display)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -274,14 +285,17 @@ grpc::StatusCode DFSClientNodeP2::List(std::map<std::string,int>* file_map, bool
 
     grpc::Status status = this->service_stub->List(context.get(), request, &response);
 
-    if(!status.ok()){
+    if (!status.ok())
+    {
         std::cerr << "List() error: " << status.error_message() << std::endl;
         return status.error_code();
     }
 
-    for(const auto &[filename, last_modified_time]: response.file_stats()){
+    for (const auto &[filename, last_modified_time] : response.file_stats())
+    {
         file_map->emplace(filename, last_modified_time);
-        if(display){
+        if (display)
+        {
             std::cout << filename << " " << last_modified_time << std::endl;
         }
     }
@@ -289,7 +303,8 @@ grpc::StatusCode DFSClientNodeP2::List(std::map<std::string,int>* file_map, bool
     return StatusCode::OK;
 }
 
-grpc::StatusCode DFSClientNodeP2::Stat(const std::string &filename, void* file_status) {
+grpc::StatusCode DFSClientNodeP2::Stat(const std::string &filename, void *file_status)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -315,9 +330,10 @@ grpc::StatusCode DFSClientNodeP2::Stat(const std::string &filename, void* file_s
     request.set_filename(filename);
 
     ::dfs_service::StatResponse response;
-   
+
     ::grpc::Status status = this->service_stub->Stat(context.get(), request, &response);
-    if(!status.ok()){
+    if (!status.ok())
+    {
         std::cerr << "Stat() error: " << status.error_message() << std::endl;
         return status.error_code();
     }
@@ -327,7 +343,8 @@ grpc::StatusCode DFSClientNodeP2::Stat(const std::string &filename, void* file_s
     return StatusCode::OK;
 }
 
-void DFSClientNodeP2::InotifyWatcherCallback(std::function<void()> callback) {
+void DFSClientNodeP2::InotifyWatcherCallback(std::function<void()> callback)
+{
 
     //
     // STUDENT INSTRUCTION:
@@ -348,9 +365,9 @@ void DFSClientNodeP2::InotifyWatcherCallback(std::function<void()> callback) {
     // the async thread when a file event has been signaled?
     //
 
+    std::lock_guard<std::mutex> lock(this->mount_path_mutex);
 
     callback();
-
 }
 
 //
@@ -361,9 +378,10 @@ void DFSClientNodeP2::InotifyWatcherCallback(std::function<void()> callback) {
 // the hints provided in the STUDENT INSTRUCTION sections below
 // in order to complete this method.
 //
-void DFSClientNodeP2::HandleCallbackList() {
+void DFSClientNodeP2::HandleCallbackList()
+{
 
-    void* tag;
+    void *tag;
 
     bool ok = false;
 
@@ -386,7 +404,8 @@ void DFSClientNodeP2::HandleCallbackList() {
     //
 
     // Block until the next result is available in the completion queue.
-    while (completion_queue.Next(&tag, &ok)) {
+    while (completion_queue.Next(&tag, &ok))
+    {
         {
             //
             // STUDENT INSTRUCTION:
@@ -402,11 +421,13 @@ void DFSClientNodeP2::HandleCallbackList() {
             // Verify that the request was completed successfully. Note that "ok"
             // corresponds solely to the request for updates introduced by Finish().
             // GPR_ASSERT(ok);
-            if (!ok) {
+            if (!ok)
+            {
                 dfs_log(LL_ERROR) << "Completion queue callback not ok.";
             }
 
-            if (ok && call_data->status.ok()) {
+            if (ok && call_data->status.ok())
+            {
 
                 dfs_log(LL_DEBUG3) << "Handling async callback ";
 
@@ -421,17 +442,21 @@ void DFSClientNodeP2::HandleCallbackList() {
                 // Do nothing?
                 //
 
-
-                for(const auto &[filename, file_attrs]: call_data->reply.data()){
+                for (const auto &[filename, file_attrs] : call_data->reply.data())
+                {
                     dfs_log(LL_DEBUG3) << "filename=" << filename
                                        << "    "
                                        << "size=" << file_attrs.size()
                                        << "    "
-                                       << "last_modified_time=" << file_attrs.last_modified_time();
+                                       << "last_modified_time=" << file_attrs.last_modified_time()
+                                       << "    "
+                                       << "checksum=" << file_attrs.checksum();
                 }
 
-
-            } else {
+                this->__reconcile(call_data->reply);
+            }
+            else
+            {
                 dfs_log(LL_ERROR) << "Status was not ok. Will try again in " << DFS_RESET_TIMEOUT << " milliseconds.";
                 dfs_log(LL_ERROR) << call_data->status.error_message();
                 std::this_thread::sleep_for(std::chrono::milliseconds(DFS_RESET_TIMEOUT));
@@ -444,14 +469,11 @@ void DFSClientNodeP2::HandleCallbackList() {
             // STUDENT INSTRUCTION:
             //
             // Add any additional syncing/locking mechanisms you may need here
-
         }
-
 
         // Start the process over and wait for the next callback response
         dfs_log(LL_DEBUG3) << "Calling InitCallbackList";
         InitCallbackList();
-
     }
 }
 
@@ -463,7 +485,8 @@ void DFSClientNodeP2::HandleCallbackList() {
  * of the more intricate workings of the async process out of the way, and
  * give you a chance to focus more on the project's requirements.
  */
-void DFSClientNodeP2::InitCallbackList() {
+void DFSClientNodeP2::InitCallbackList()
+{
     CallbackList<FileRequestType, FileListResponseType>();
 }
 
@@ -473,10 +496,74 @@ void DFSClientNodeP2::InitCallbackList() {
 // Add any additional code you need to here
 //
 
-std::unique_ptr<::grpc::ClientContext> DFSClientNodeP2::__make_context(){
+std::unique_ptr<::grpc::ClientContext> DFSClientNodeP2::__make_context()
+{
     std::unique_ptr<::grpc::ClientContext> context = std::make_unique<::grpc::ClientContext>();
     context->set_deadline(
-         std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout)
-    );
+        std::chrono::system_clock::now() + std::chrono::milliseconds(this->deadline_timeout));
     return context;
+}
+
+void DFSClientNodeP2::__reconcile(const FileListResponseType &server_dir_list){
+    std::filesystem::directory_iterator local_dir_iter{this->mount_path};
+
+    std::unordered_map<std::string, ::dfs_service::FileAttribute> local_dir_list;
+    for (const std::filesystem::directory_entry &entry : local_dir_iter){
+        const std::string &filename = entry.path().filename();
+
+        struct stat st;
+        stat(entry.path().c_str(), &st);
+        ::dfs_service::FileAttribute file_attr;
+        file_attr.set_size(st.st_size);
+        file_attr.set_last_modified_time(st.st_mtim.tv_nsec);
+        file_attr.set_checksum(
+            dfs_file_checksum(entry.path().c_str(), &(this->crc_table))
+        );
+        local_dir_list.emplace(filename, file_attr);
+    }
+
+    // file that are on serverside, but not on clientside. Fetch
+    for (const auto &[filename, file_attr]: server_dir_list.data()){
+        if(local_dir_list.find(filename) == local_dir_list.end()){
+            this->Fetch(filename);
+        }
+    }
+
+    // file on clientside, but not on serverside. delete on clientside
+    for (const auto &[filename, file_attr]: local_dir_list){
+        if(server_dir_list.data().find(filename) == server_dir_list.data().end()){
+            std::filesystem::remove(this->WrapPath(filename));
+        }
+    }
+
+    // file on both clientside and serverside.
+    // compare checksum. if different, fetch or store depending on timestamp
+    for (const auto &[local_filename, local_file_attr]: local_dir_list){
+        const google::protobuf::Map<std::string, dfs_service::FileAttribute>::const_iterator
+            &server_file_entry = server_dir_list.data().find(local_filename);
+    
+        if(server_file_entry == server_dir_list.data().end()){
+            // no such file on server. skip because that's not what we dealing with here
+            continue;
+        }
+
+        // at this point, the file is present on both client and server.
+        // compare the checksums
+        const dfs_service::FileAttribute& server_file_attr = server_file_entry->second;
+
+        if(local_file_attr.checksum() == server_file_attr.checksum()){
+            // checksums match. no updated needed
+            continue;
+        }
+
+        std::int64_t local_timestamp = local_file_attr.last_modified_time();
+        std::int64_t server_timestamp = server_file_attr.last_modified_time();
+        if(local_timestamp > server_timestamp){
+            // local has newer file. store
+            this->Store(local_filename);
+        }else{
+            // server has newer file. fetch
+            this->Fetch(local_filename);
+        }
+    }
 }

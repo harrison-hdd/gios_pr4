@@ -20,16 +20,15 @@
 #include "dfslib-shared-p2.h"
 #include "dfslib-servernode-p2.h"
 
-using grpc::Status;
 using grpc::Server;
-using grpc::StatusCode;
+using grpc::ServerBuilder;
+using grpc::ServerContext;
 using grpc::ServerReader;
 using grpc::ServerWriter;
-using grpc::ServerContext;
-using grpc::ServerBuilder;
+using grpc::Status;
+using grpc::StatusCode;
 
 using dfs_service::DFSService;
-
 
 //
 // STUDENT INSTRUCTION:
@@ -67,12 +66,11 @@ extern dfs_log_level_e DFS_LOG_LEVEL;
 //
 //      - Hint: as the crc checksum is a simple integer, you can pass it around inside your message types.
 //
-class DFSServiceImpl final :
-    public DFSService::WithAsyncMethod_CallbackList<DFSService::Service>,
-        public DFSCallDataManager<FileRequestType , FileListResponseType> {
+class DFSServiceImpl final : public DFSService::WithAsyncMethod_CallbackList<DFSService::Service>,
+                             public DFSCallDataManager<FileRequestType, FileListResponseType>
+{
 
 private:
-
     /** The runner service used to start the service and manage asynchronicity **/
     DFSServiceRunner<FileRequestType, FileListResponseType> runner;
 
@@ -99,7 +97,8 @@ private:
      * @param filepath
      * @return
      */
-    const std::string WrapPath(const std::string &filepath) {
+    const std::string WrapPath(const std::string &filepath)
+    {
         return this->mount_path + filepath;
     }
 
@@ -107,22 +106,23 @@ private:
     CRC::Table<std::uint32_t, 32> crc_table;
 
 public:
-
-    DFSServiceImpl(const std::string& mount_path, const std::string& server_address, int num_async_threads):
-        mount_path(mount_path), crc_table(CRC::CRC_32()) {
+    DFSServiceImpl(const std::string &mount_path, const std::string &server_address, int num_async_threads) : mount_path(mount_path), crc_table(CRC::CRC_32())
+    {
 
         this->runner.SetService(this);
         this->runner.SetAddress(server_address);
         this->runner.SetNumThreads(num_async_threads);
-        this->runner.SetQueuedRequestsCallback([&]{ this->ProcessQueuedRequests(); });
-
+        this->runner.SetQueuedRequestsCallback([&]
+                                               { this->ProcessQueuedRequests(); });
     }
 
-    ~DFSServiceImpl() {
+    ~DFSServiceImpl()
+    {
         this->runner.Shutdown();
     }
 
-    void Run() {
+    void Run()
+    {
         this->runner.Run();
     }
 
@@ -140,11 +140,12 @@ public:
      * @param cq
      * @param tag
      */
-    void RequestCallback(grpc::ServerContext* context,
-                         FileRequestType* request,
-                         grpc::ServerAsyncResponseWriter<FileListResponseType>* response,
-                         grpc::ServerCompletionQueue* cq,
-                         void* tag) {
+    void RequestCallback(grpc::ServerContext *context,
+                         FileRequestType *request,
+                         grpc::ServerAsyncResponseWriter<FileListResponseType> *response,
+                         grpc::ServerCompletionQueue *cq,
+                         void *tag)
+    {
 
         std::lock_guard<std::mutex> lock(queue_mutex);
         this->queued_tags.emplace_back(context, request, response, cq, tag);
@@ -164,7 +165,8 @@ public:
      * @param request
      * @param response
      */
-    void ProcessCallback(ServerContext* context, FileRequestType* request, FileListResponseType* response) {
+    void ProcessCallback(ServerContext *context, FileRequestType *request, FileListResponseType *response)
+    {
 
         //
         // STUDENT INSTRUCTION:
@@ -178,23 +180,29 @@ public:
 
         std::filesystem::directory_iterator dir_iter{this->mount_path};
 
-        for(const std::filesystem::directory_entry &entry: dir_iter){
-            if(!std::filesystem::is_regular_file(entry.path())){
+        for (const std::filesystem::directory_entry &entry : dir_iter)
+        {
+            if (!std::filesystem::is_regular_file(entry.path()))
+            {
                 continue;
             }
 
             struct stat st;
-            if(stat(entry.path().c_str(), &st) < 0){
+            if (stat(entry.path().c_str(), &st) < 0)
+            {
                 std::cerr << "ProcessCallback() stat() error: " << strerror(errno) << std::endl;
                 continue;
             }
 
-            dfs_service::FileAttributes file_attrs;
-            file_attrs.set_size(st.st_size);
-            file_attrs.set_last_modified_time(st.st_mtime);
+            dfs_service::FileAttribute file_attr;
+            file_attr.set_size(st.st_size);
+            file_attr.set_last_modified_time(st.st_mtim.tv_nsec);
+            file_attr.set_checksum(
+                dfs_file_checksum(entry.path().c_str(), &(this->crc_table))
+            );
             response->mutable_data()->emplace(
                 entry.path().filename().c_str(),
-                file_attrs
+                file_attr
             );
         }
     }
@@ -202,8 +210,10 @@ public:
     /**
      * Processes the queued requests in the queue thread
      */
-    void ProcessQueuedRequests() {
-        while(true) {
+    void ProcessQueuedRequests()
+    {
+        while (true)
+        {
 
             //
             // STUDENT INSTRUCTION:
@@ -215,26 +225,27 @@ public:
             // may add any additional code you feel is necessary.
             //
 
-
             // Guarded section for queue
             {
                 dfs_log(LL_DEBUG2) << "Waiting for queue guard";
                 std::unique_lock<std::mutex> lock(queue_mutex);
-                queue_pop_cond.wait(lock, [this]{ return !(this->queued_tags.empty()); });
+                queue_pop_cond.wait(lock, [this]
+                                    { return !(this->queued_tags.empty()); });
 
-                for(QueueRequest<FileRequestType, FileListResponseType>& queue_request : this->queued_tags) {
+                for (QueueRequest<FileRequestType, FileListResponseType> &queue_request : this->queued_tags)
+                {
                     this->RequestCallbackList(queue_request.context, queue_request.request,
-                        queue_request.response, queue_request.cq, queue_request.cq, queue_request.tag);
+                                              queue_request.response, queue_request.cq, queue_request.cq, queue_request.tag);
                     queue_request.finished = true;
                 }
 
                 // any finished tags first
                 this->queued_tags.erase(std::remove_if(
-                    this->queued_tags.begin(),
-                    this->queued_tags.end(),
-                    [](QueueRequest<FileRequestType, FileListResponseType>& queue_request) { return queue_request.finished; }
-                ), this->queued_tags.end());
-
+                                            this->queued_tags.begin(),
+                                            this->queued_tags.end(),
+                                            [](QueueRequest<FileRequestType, FileListResponseType> &queue_request)
+                                            { return queue_request.finished; }),
+                                        this->queued_tags.end());
             }
         }
     }
@@ -249,38 +260,32 @@ public:
     ::grpc::Status Store(
         ::grpc::ServerContext *context,
         ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader,
-        ::dfs_service::StoreResponse *response
-    ) override;
+        ::dfs_service::StoreResponse *response) override;
 
     ::grpc::Status Fetch(
-        ::grpc::ServerContext* context,
-        const ::dfs_service::FetchRequest* request,
-        ::grpc::ServerWriter< ::dfs_service::FetchResponsePacket>* writer
-    ) override;
+        ::grpc::ServerContext *context,
+        const ::dfs_service::FetchRequest *request,
+        ::grpc::ServerWriter<::dfs_service::FetchResponsePacket> *writer) override;
 
     ::grpc::Status Delete(
-        ::grpc::ServerContext* context,
-        const ::dfs_service::DeleteRequest* request,
-        ::google::protobuf::Empty* response
-    ) override;
+        ::grpc::ServerContext *context,
+        const ::dfs_service::DeleteRequest *request,
+        ::google::protobuf::Empty *response) override;
 
     ::grpc::Status List(
-        ::grpc::ServerContext* context,
-        const ::google::protobuf::Empty* request,
-        ::dfs_service::ListResponse* response
-    ) override;
+        ::grpc::ServerContext *context,
+        const ::google::protobuf::Empty *request,
+        ::dfs_service::ListResponse *response) override;
 
     ::grpc::Status Stat(
-        ::grpc::ServerContext* context,
-        const ::dfs_service::StatRequest* request,
-        ::dfs_service::StatResponse* response
-    ) override;
+        ::grpc::ServerContext *context,
+        const ::dfs_service::StatRequest *request,
+        ::dfs_service::StatResponse *response) override;
 
     ::grpc::Status RequestWriteAccess(
-        ::grpc::ServerContext* context,
-        const ::dfs_service::WriteAccessRequest* request,
-        ::google::protobuf::Empty* response
-    ) override;
+        ::grpc::ServerContext *context,
+        const ::dfs_service::WriteAccessRequest *request,
+        ::google::protobuf::Empty *response) override;
 };
 
 //
@@ -298,26 +303,26 @@ public:
  * @param mount_path
  */
 DFSServerNode::DFSServerNode(const std::string &server_address,
-        const std::string &mount_path,
-        int num_async_threads,
-        std::function<void()> callback) :
-        server_address(server_address),
-        mount_path(mount_path),
-        num_async_threads(num_async_threads),
-        grader_callback(callback) {}
+                             const std::string &mount_path,
+                             int num_async_threads,
+                             std::function<void()> callback) : server_address(server_address),
+                                                               mount_path(mount_path),
+                                                               num_async_threads(num_async_threads),
+                                                               grader_callback(callback) {}
 /**
  * Server shutdown
  */
-DFSServerNode::~DFSServerNode() noexcept {
+DFSServerNode::~DFSServerNode() noexcept
+{
     dfs_log(LL_SYSINFO) << "DFSServerNode shutting down";
 }
 
 /**
  * Start the DFSServerNode server
  */
-void DFSServerNode::Start() {
+void DFSServerNode::Start()
+{
     DFSServiceImpl service(this->mount_path, this->server_address, this->num_async_threads);
-
 
     dfs_log(LL_SYSINFO) << "DFSServerNode server listening on " << this->server_address;
     service.Run();
@@ -332,19 +337,22 @@ void DFSServerNode::Start() {
 ::grpc::Status DFSServiceImpl::Store(
     ::grpc::ServerContext *context,
     ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader,
-    ::dfs_service::StoreResponse *response){
+    ::dfs_service::StoreResponse *response)
+{
 
     ::dfs_service::StoreRequestPacket payload;
 
     // the first payload must have the filename
     reader->Read(&payload);
-    if (!payload.has_filename()){
+    if (!payload.has_filename())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "The first payload must be the file name.");
     }
     const std::string &filename = payload.filename();
-    if (filename.empty()){
+    if (filename.empty())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "Got empty file name.");
@@ -353,14 +361,16 @@ void DFSServerNode::Start() {
     std::fstream file;
     std::string filepath = this->mount_path + filename;
     file.open(filepath, std::fstream::out);
-    if (!file.is_open()){
+    if (!file.is_open())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INTERNAL,
             "Fail to open file: " + std::string(strerror(errno)));
     }
 
     // now read subsequent payloads (should be type data) and write to file
-    while (reader->Read(&payload)){
+    while (reader->Read(&payload))
+    {
         file << payload.data();
     }
 
@@ -371,25 +381,29 @@ void DFSServerNode::Start() {
 ::grpc::Status DFSServiceImpl::Fetch(
     ::grpc::ServerContext *context,
     const ::dfs_service::FetchRequest *request,
-    ::grpc::ServerWriter<::dfs_service::FetchResponsePacket> *writer){
-    
+    ::grpc::ServerWriter<::dfs_service::FetchResponsePacket> *writer)
+{
+
     const std::string &filename = request->filename();
-    if (filename.empty()){
+    if (filename.empty())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "Got empty file name.");
     }
 
     std::string filepath = this->mount_path + filename;
-    if(!std::filesystem::exists(filepath)){
+    if (!std::filesystem::exists(filepath))
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::NOT_FOUND,
-            "Can't find " + filename); 
+            "Can't find " + filename);
     }
 
     std::fstream file;
     file.open(filepath, std::fstream::in);
-    if (!file.is_open()){
+    if (!file.is_open())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INTERNAL,
             "Fail to open file: " + std::string(strerror(errno)));
@@ -397,12 +411,16 @@ void DFSServerNode::Start() {
 
     char file_buf[BUFFER_CAPACITY];
     ::dfs_service::FetchResponsePacket payload;
-    while(1){
+    while (1)
+    {
         file.read(file_buf, BUFFER_CAPACITY);
         size_t bytes_read = file.gcount();
         payload.set_data(file_buf, bytes_read);
         writer->Write(payload);
-        if(file.eof()){break;}
+        if (file.eof())
+        {
+            break;
+        }
     }
 
     file.close();
@@ -412,59 +430,63 @@ void DFSServerNode::Start() {
 ::grpc::Status DFSServiceImpl::Delete(
     ::grpc::ServerContext *context,
     const ::dfs_service::DeleteRequest *request,
-    ::google::protobuf::Empty *response){
-    
- 
+    ::google::protobuf::Empty *response)
+{
+
     const std::string &filename = request->filename();
-    if (filename.empty()){
+    if (filename.empty())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "Got empty file name.");
     }
 
     std::string filepath = this->mount_path + filename;
-    if(!std::filesystem::exists(filepath)){
+    if (!std::filesystem::exists(filepath))
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::NOT_FOUND,
-            "Can't find " + filename); 
+            "Can't find " + filename);
     }
 
     std::error_code error;
-    if(!std::filesystem::remove(filepath, error)){
+    if (!std::filesystem::remove(filepath, error))
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INTERNAL,
-            error.message()
-        );
+            error.message());
     }
-    
+
     return Status::OK;
 }
 
 ::grpc::Status DFSServiceImpl::List(
     ::grpc::ServerContext *context,
     const ::google::protobuf::Empty *request,
-    ::dfs_service::ListResponse *response){
+    ::dfs_service::ListResponse *response)
+{
 
     std::filesystem::directory_iterator dir_iter{this->mount_path};
 
-    for(const std::filesystem::directory_entry &entry: dir_iter){
-        if(!std::filesystem::is_regular_file(entry.path())){
+    for (const std::filesystem::directory_entry &entry : dir_iter)
+    {
+        if (!std::filesystem::is_regular_file(entry.path()))
+        {
             continue;
         }
 
         struct stat st;
-        if(stat(entry.path().c_str(), &st) < 0){
+        if (stat(entry.path().c_str(), &st) < 0)
+        {
             return ::grpc::Status(
                 ::grpc::StatusCode::INTERNAL,
-                "List() error" + std::string(strerror(errno))
-            );
+                "List() error" + std::string(strerror(errno)));
         }
         int64_t last_modified_time = st.st_mtim.tv_sec;
 
         response->mutable_file_stats()->emplace(
             entry.path().filename().c_str(),
-            last_modified_time
-        );
+            last_modified_time);
     }
 
     return Status::OK;
@@ -473,28 +495,31 @@ void DFSServerNode::Start() {
 ::grpc::Status DFSServiceImpl::Stat(
     ::grpc::ServerContext *context,
     const ::dfs_service::StatRequest *request,
-    ::dfs_service::StatResponse *response){
+    ::dfs_service::StatResponse *response)
+{
 
     const std::string &filename = request->filename();
-    if(filename.empty()){
+    if (filename.empty())
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "Got empty file name.");
     }
 
     std::string filepath = this->mount_path + filename;
-    if(!std::filesystem::exists(filepath)){
+    if (!std::filesystem::exists(filepath))
+    {
         return ::grpc::Status(
             ::grpc::StatusCode::NOT_FOUND,
-            "Can't find " + filename); 
+            "Can't find " + filename);
     }
 
     struct stat st;
-    if(stat(filepath.c_str(), &st) < 0){
+    if (stat(filepath.c_str(), &st) < 0)
+    {
         return ::grpc::Status(
-                ::grpc::StatusCode::INTERNAL,
-                "Stat() error" + std::string(strerror(errno))
-            );
+            ::grpc::StatusCode::INTERNAL,
+            "Stat() error" + std::string(strerror(errno)));
     }
 
     response->set_size(st.st_size);
@@ -506,8 +531,9 @@ void DFSServerNode::Start() {
 ::grpc::Status DFSServiceImpl::RequestWriteAccess(
     ::grpc::ServerContext *context,
     const ::dfs_service::WriteAccessRequest *request,
-    ::google::protobuf::Empty *response){
-    
+    ::google::protobuf::Empty *response)
+{
+
     std::lock_guard<std::mutex> lock(this->write_locks_mutex);
     const std::string &filename = request->filename();
     const std::string &client_id = request->client_id();
@@ -515,7 +541,8 @@ void DFSServerNode::Start() {
     std::unordered_map<std::string, std::string>::iterator iter =
         write_locks.find(filename);
 
-    if(iter == write_locks.end()){
+    if (iter == write_locks.end())
+    {
         // nobody's holding the lock. give it to the client
         write_locks.emplace(filename, client_id);
         return ::grpc::Status::OK;
@@ -524,7 +551,8 @@ void DFSServerNode::Start() {
     // someone's holding the lock
     const std::string &lock_holder_id = iter->second;
 
-    if(lock_holder_id == client_id){
+    if (lock_holder_id == client_id)
+    {
         // the lock is held be the same client. return OK
         return ::grpc::Status::OK;
     }
@@ -532,6 +560,5 @@ void DFSServerNode::Start() {
     // lock is held by someone else. return a RESOURCE_EXHAUSTED error
     return ::grpc::Status(
         ::grpc::StatusCode::RESOURCE_EXHAUSTED,
-        "Lock is held by another client"
-    );
+        "Lock is held by another client");
 }

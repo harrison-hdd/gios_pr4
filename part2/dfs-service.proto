@@ -83,13 +83,14 @@ message WriteAccessRequest {
     string client_id = 2;
 }
 
-message FileAttributes {
+message FileAttribute {
     int64 size = 1;
-    int64 last_modified_time = 2;
+    int64 last_modified_time = 2; // nanosecond resolution
+    uint32 checksum = 3;
 }
 
 message CallbackListResponse {
-    map<string, FileAttributes> data = 1;
+    map<string, FileAttribute> data = 1;
 }
 
 message CallbackListRequest {
