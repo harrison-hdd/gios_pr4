@@ -43,6 +43,7 @@ service DFSService {
 message StoreRequestFileAttribute {
     string filename = 1;
     uint32 checksum = 2;
+    int64 last_modified_time = 3;
 }
 
 message StoreRequestPacket {
@@ -53,7 +54,7 @@ message StoreRequestPacket {
 }
 
 message StoreResponse {
-    uint64 bytes_received = 1;
+    uint64 last_modified_time = 1;
 }
 
 message FetchRequest {
@@ -92,6 +93,7 @@ message FileAttribute {
     int64 size = 1;
     int64 last_modified_time = 2; // nanosecond resolution
     uint32 checksum = 3;
+    bool is_deleted = 4;
 }
 
 message CallbackListResponse {

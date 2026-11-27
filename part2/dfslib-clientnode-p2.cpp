@@ -123,6 +123,18 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     //
     //
 
+    // if(this->current_thread == CurrentThread::INOTITY){ //hdo_todo
+    //     // if inotify thread called Store() successfully, it's possible the stored file
+    //     // is in the deletions list. Remove it
+    //     std::lock_guard deletions_mutex_guard(this->deletions_mutex);
+    //     if(this->deletions.find(filename) != this->deletions.end()){
+    //         this->deletions.erase(filename);
+    //         //HDO_TODO: delete debug statements
+    //         std::cerr << "inot Store() erase = " << 1 << std::endl;
+    //         //HDO_TODO: -----delete debug statements
+    //     }
+    // }
+
     grpc::StatusCode request_lock_status_code = this->RequestWriteAccess(filename);
     if(request_lock_status_code != grpc::StatusCode::OK){
         return request_lock_status_code;
@@ -157,6 +169,13 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     payload.mutable_file_attribute()->set_checksum(
         dfs_file_checksum(filepath, &(this->crc_table))
     );
+
+    struct stat st;
+    if(stat(filepath.c_str(), &st) < 0){
+        std::cerr << "Store() stat(): " << strerror(errno) << std::endl;
+        return ::grpc::StatusCode::CANCELLED;
+    }
+    payload.mutable_file_attribute()->set_last_modified_time(nanosecond_timestamp(st));
     writer->Write(payload);
 
     char file_buf[BUFFER_CAPACITY];
@@ -180,6 +199,8 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     if (!status.ok())
     {
         std::cerr << "Store() error: " << status.error_message() << std::endl;
+    }else {
+        set_modified_time(filepath, response.last_modified_time());
     }
 
     result = status.error_code();
@@ -252,6 +273,7 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
     if (!status.ok())
     {
         std::cerr << "Fetch() error: " << status.error_message() << std::endl;
+        std::filesystem::remove(filepath);
     }
 
     return status.error_code();
@@ -279,6 +301,14 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename)
     // StatusCode::CANCELLED otherwise
     //
     //
+
+    if(this->current_thread == CurrentThread::INOTITY){
+        // if this is called in the inotify thread, push it to the deletions list.
+        dfs_service::FileAttribute deletion_attr = build_deleted_file_attribute(filename);
+        std::lock_guard deletions_mutex_guard(this->deletions_mutex);
+        this->deletions.emplace(filename, deletion_attr);
+        return grpc::StatusCode::OK;
+    }
 
     std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
@@ -419,7 +449,8 @@ void DFSClientNodeP2::InotifyWatcherCallback(std::function<void()> callback)
     // the async thread when a file event has been signaled?
     //
 
-    std::lock_guard<std::mutex> lock(this->mount_path_mutex);
+    std::lock_guard<std::mutex> dir_mutex_guard(this->dir_mutex);
+    this->current_thread = CurrentThread::INOTITY;
 
     callback();
 }
@@ -467,7 +498,8 @@ void DFSClientNodeP2::HandleCallbackList()
             // Consider adding a critical section or RAII style lock here
             //
 
-            std::lock_guard<std::mutex> lock(this->mount_path_mutex);
+            std::lock_guard<std::mutex> dir_mutex_guard(this->dir_mutex);
+            this->current_thread = CurrentThread::CALLBACK_LIST;
 
             // The tag is the memory location of the call_data object
             AsyncClientData<FileListResponseType> *call_data = static_cast<AsyncClientData<FileListResponseType> *>(tag);
@@ -498,15 +530,9 @@ void DFSClientNodeP2::HandleCallbackList()
                 // Do nothing?
                 //
 
-                for (const auto &[filename, file_attrs] : call_data->reply.data())
+                for (const auto &[filename, file_attr] : call_data->reply.data())
                 {
-                    dfs_log(LL_DEBUG3) << "filename=" << filename
-                                       << "    "
-                                       << "size=" << file_attrs.size()
-                                       << "    "
-                                       << "last_modified_time=" << file_attrs.last_modified_time()
-                                       << "    "
-                                       << "checksum=" << file_attrs.checksum();
+                    dfs_log(LL_DEBUG3) << to_string(filename, file_attr);
                 }
 
                 this->__reconcile(call_data->reply);
@@ -562,9 +588,57 @@ std::unique_ptr<::grpc::ClientContext> DFSClientNodeP2::__make_context()
 
 void DFSClientNodeP2::__reconcile(const FileListResponseType &server_dir_list){
 
+    // sleep(10); //hdo_todo
+
+    if(this->current_thread != CurrentThread::CALLBACK_LIST){
+        // just a sanity check
+        std::cerr << "WARNING: __reconcile() must be called in the CallbackList thread" << std::endl;
+        sleep(10);
+    }
+
     std::filesystem::directory_iterator local_dir_iter{this->mount_path};
 
     std::unordered_map<std::string, ::dfs_service::FileAttribute> local_dir_list;
+
+    // handle deletions list
+    std::lock_guard deletions_mutex_guard(this->deletions_mutex);
+    for (const auto &[deleted_filename, deleted_file_attr]: this->deletions){
+        //HDO_TODO: delete debug statements
+        std::cerr << to_string(deleted_filename, deleted_file_attr) << std::endl;
+        //HDO_TODO: -----delete debug statements
+
+        const std::string &filepath = this->WrapPath(deleted_filename);
+
+        // if(std::filesystem::exists(filepath)){ --> hdo_todo: dealt with elsewhere
+        //     // must have been added or restored after deletion
+        //     this->Store(deleted_filename); //HDO_TODO: add check here
+        //     continue;
+        // }
+        
+        const
+        google::protobuf::Map<std::string, dfs_service::FileAttribute>::const_iterator
+        &server_file_entry = server_dir_list.data().find(deleted_filename);
+
+        // file doesn't exist on server
+        if(server_file_entry == server_dir_list.data().end()){
+            continue;
+        }
+
+        const dfs_service::FileAttribute &server_file_attr = server_file_entry->second;
+        // if file is also on server deletions list, do nothing
+        if(server_file_attr.is_deleted()){
+            continue;
+        }
+
+        if(deleted_file_attr.last_modified_time() > server_file_attr.last_modified_time()){
+            this->Delete(deleted_filename); //HDO_TODO: add check here
+        }else{
+            this->Fetch(deleted_filename); //HDO_TODO: add check here
+        }
+    }
+    deletions.clear();
+
+    // add present files to the list
     for (const std::filesystem::directory_entry &entry : local_dir_iter){
         const std::string &filename = entry.path().filename();
 
@@ -578,38 +652,103 @@ void DFSClientNodeP2::__reconcile(const FileListResponseType &server_dir_list){
         file_attr.set_checksum(
             dfs_file_checksum(entry.path().c_str(), &(this->crc_table))
         );
+        //HDO_TODO: delete debug statements
+        std::cerr << to_string(filename, file_attr) << std::endl;
+        //HDO_TODO: -----delete debug statements
+    
         local_dir_list.emplace(filename, file_attr);
     }
 
-    // file that are on serverside, but not on clientside. Fetch
-    for (const auto &[filename, file_attr]: server_dir_list.data()){
-        if(local_dir_list.find(filename) == local_dir_list.end()){
-            this->Fetch(filename);
+    // file that are on serverside, but not on clientside. 
+    for (const auto &[server_filename, server_file_attr]: server_dir_list.data()){
+        if(server_file_attr.is_deleted()){
+            // we're not dealing with deleted files in server here. this is dealt with elsewhere
+            continue;
         }
+
+        const
+        std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+        &local_file_entry = local_dir_list.find(server_filename);
+
+        if(local_file_entry == local_dir_list.end()){
+            // file is on server but is not on client (including deletions).
+            // existing file in server wins
+            this->Fetch(server_filename);
+            continue;
+        }
+
+        // // file is on local deletions list. compare time stamps. the newer one wins
+        // const dfs_service::FileAttribute &local_file_attr = local_file_entry->second;
+        // if(local_file_attr.is_deleted()){
+        //     if(local_file_attr.last_modified_time() > server_file_attr.last_modified_time()){
+        //         this->Delete(server_filename);
+        //     } else {
+        //         this->Fetch(server_filename);
+        //     }
+        //     continue;
+        // }
+
+        // if we get here it means the file exists on both client and server. don't do anything.
+        // this scenario will be dealt with later
     }
 
-    // file on clientside, but not on serverside. delete on clientside
-    for (const auto &[filename, file_attr]: local_dir_list){
-        if(server_dir_list.data().find(filename) == server_dir_list.data().end()){
-            std::filesystem::remove(this->WrapPath(filename));
+    // file on clientside, but not on serverside
+    for (const auto &[local_filename, local_file_attr]: local_dir_list){
+        // if(local_file_attr.is_deleted()){
+        //     // we're not dealing with deleted files in local cache here. this will be dealt with later
+        //     continue;
+        // }
+
+        const
+        google::protobuf::Map<std::string, dfs_service::FileAttribute>::const_iterator
+        &server_file_entry = server_dir_list.data().find(local_filename);
+
+        if(server_file_entry == server_dir_list.data().end()){
+            // file is present in client but not in server list.
+            // existing file in local cache wins
+            this->Store(local_filename);
+            continue;
         }
+
+        const dfs_service::FileAttribute &server_file_attr = server_file_entry->second;
+        // if file is on server deletions list. compare timestamps. newer one wins
+        if(server_file_attr.is_deleted()){
+            if(local_file_attr.last_modified_time() > server_file_attr.last_modified_time()){
+                this->Store(local_filename);
+            }else{
+                std::filesystem::remove(this->WrapPath(local_filename));
+            }
+            continue;
+        }
+
+        // if we get here, it means the file exists on both server and client. don't do anything.
+        // this scenario will be dealt with later
     }
 
     // file on both clientside and serverside.
     // compare checksum. if different, fetch or store depending on timestamp
     for (const auto &[local_filename, local_file_attr]: local_dir_list){
+        if(local_file_attr.is_deleted()){
+            // we're not dealing with deleted files here. this shouldve been dealt with earlier
+            continue;
+        }
+
         const google::protobuf::Map<std::string, dfs_service::FileAttribute>::const_iterator
             &server_file_entry = server_dir_list.data().find(local_filename);
     
         if(server_file_entry == server_dir_list.data().end()){
-            // no such file on server. skip because that's not what we dealing with here
+            // no such file on server (including deletions). this shouldve been dealt with ealier
+            continue;
+        }
+
+        const dfs_service::FileAttribute& server_file_attr = server_file_entry->second;
+        if(server_file_attr.is_deleted()){
+            // file was deleted on server. this shouldve been dealth with earlier
             continue;
         }
 
         // at this point, the file is present on both client and server.
         // compare the checksums
-        const dfs_service::FileAttribute& server_file_attr = server_file_entry->second;
-
         if(local_file_attr.checksum() == server_file_attr.checksum()){
             // checksums match. no updated needed
             continue;

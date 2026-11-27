@@ -91,6 +91,13 @@ private:
     /** filename -> client_id. tracks which clients hold which files */
     std::unordered_map<std::string, std::string> write_locks;
 
+    /** mutex for managing deletions */
+    std::mutex deletions_mutex;
+
+    /** filename -> FileAttribute{size = 0, last_modify_time = deletion_time, is_deleted = true} */
+    std::unordered_map<std::string, dfs_service::FileAttribute> deletions;
+
+
     /**
      * Prepend the mount path to the filename.
      *
@@ -180,6 +187,15 @@ public:
 
         std::filesystem::directory_iterator dir_iter{this->mount_path};
 
+        // add from the deletions list
+        std::lock_guard deletions_lock_guard(this->deletions_mutex);
+        for (const auto &[deleted_filename, deleted_file_attr]: this->deletions){
+            response->mutable_data()->emplace(
+                deleted_filename,
+                deleted_file_attr
+            );
+        }
+
         for (const std::filesystem::directory_entry &entry : dir_iter)
         {
             if (!std::filesystem::is_regular_file(entry.path()))
@@ -200,6 +216,7 @@ public:
             file_attr.set_checksum(
                 dfs_file_checksum(entry.path().c_str(), &(this->crc_table))
             );
+            file_attr.set_is_deleted(false);
             response->mutable_data()->emplace(
                 entry.path().filename().c_str(),
                 file_attr
@@ -356,7 +373,7 @@ void DFSServerNode::Start()
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "The first payload must be the file attribute.");
     }
-    const std::string &filename = payload.file_attribute().filename();
+    std::string filename(payload.file_attribute().filename());
     if (filename.empty())
     {
         return ::grpc::Status(
@@ -371,6 +388,23 @@ void DFSServerNode::Start()
             ::grpc::StatusCode::ALREADY_EXISTS,
             "File content already up-to-date"
         );
+    }
+
+    const std::int64_t client_timestamp = payload.file_attribute().last_modified_time();
+    struct stat st;
+    if(std::filesystem::exists(filepath)){
+        if(stat(filepath.c_str(), &st) < 0){
+            return ::grpc::Status(
+                ::grpc::StatusCode::INTERNAL,
+                std::string("stat(): ") + strerror(errno)
+            );
+        }
+        if(!(client_timestamp > nanosecond_timestamp(st))){
+            return ::grpc::Status(
+                ::grpc::StatusCode::INVALID_ARGUMENT,
+                "Client file is older than server file"
+            );
+        }
     }
 
     std::fstream file;
@@ -389,6 +423,23 @@ void DFSServerNode::Start()
     }
 
     file.close();
+
+    // in the possible event where a file was previously deleted and now created, remove
+    // that file from the deletions list
+
+    if(stat(filepath.c_str(), &st) < 0){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INTERNAL,
+            std::string("stat(): ") + strerror(errno)
+        );
+    }
+    response->set_last_modified_time(nanosecond_timestamp(st));
+    
+    std::lock_guard deletions_mutex_guard(this->deletions_mutex);
+    if(this->deletions.find(filename) != this->deletions.end()){
+        this->deletions.erase(filename);
+    }
+
     return Status::OK;
 }
 
@@ -478,6 +529,11 @@ void DFSServerNode::Start()
             ::grpc::StatusCode::INTERNAL,
             error.message());
     }
+
+    // add to deletions
+    dfs_service::FileAttribute deletion_attr = build_deleted_file_attribute(filename);
+    std::lock_guard deletions_lock_guard(this->deletions_mutex);
+    this->deletions.emplace(filename, deletion_attr);
 
     return Status::OK;
 }
