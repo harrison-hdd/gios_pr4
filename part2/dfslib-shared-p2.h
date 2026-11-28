@@ -63,6 +63,8 @@ struct EventStruct {
 
 
 std::int64_t nanosecond_timestamp (const struct stat &st);
+std::int64_t nanosecond_timestamp(const std::string& filepath);
+
 void deconstruct_nanosecond_timestamp(const std::int64_t in, std::int64_t &out_sec, std::int64_t &out_nsec);
 
 void set_modified_time(const std::string& filepath, const std::int64_t timestamp);
@@ -72,6 +74,5 @@ dfs_service::FileAttribute build_deleted_file_attribute(const std::string& filen
 
 
 std::string to_string(const std::string& filename, const dfs_service::FileAttribute& file_attr);
-
 #endif
 

@@ -63,7 +63,10 @@ message FetchRequest {
 }
 
 message FetchResponsePacket {
-    bytes data = 1;
+    oneof fetch_response_data {
+        int64 last_modified_time = 1;
+        bytes data = 2;
+    }
 }
 
 message DeleteRequest {

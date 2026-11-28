@@ -31,6 +31,15 @@ std::int64_t nanosecond_timestamp(const struct stat &st){
     return (st.st_mtim.tv_sec * NANOSECONDS_PER_SECOND) + st.st_mtim.tv_nsec;
 }
 
+std::int64_t nanosecond_timestamp(const std::string &filepath){
+    struct stat st;
+    if(stat(filepath.c_str(), &st) < 0){
+        perror("stat:");
+        return -1;
+    }
+    return nanosecond_timestamp(st);
+}
+
 void deconstruct_nanosecond_timestamp(const std::int64_t in, std::int64_t &out_sec, std::int64_t &out_nsec){
     out_sec = in / NANOSECONDS_PER_SECOND;
     out_nsec = in % NANOSECONDS_PER_SECOND;

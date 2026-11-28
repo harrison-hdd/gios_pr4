@@ -254,6 +254,14 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
         this->service_stub->Fetch(context.get(), request);
 
     std::fstream file;
+    ::dfs_service::FetchResponsePacket payload;
+    std::int64_t last_modified_time;
+    // read the timestamp first
+    if(!reader->Read(&payload) || !payload.has_last_modified_time()){
+        goto cleanup;
+    }
+    last_modified_time = payload.last_modified_time();
+
     file.open(filepath, std::fstream::out);
     if (!file.is_open())
     {
@@ -261,19 +269,21 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
         return StatusCode::INTERNAL;
     }
 
-    ::dfs_service::FetchResponsePacket payload;
     while (reader->Read(&payload))
     {
         file << payload.data();
     }
-    file.close();
+
+cleanup:
+    if(file.is_open()){ file.close(); } 
 
     grpc::Status status = reader->Finish();
 
     if (!status.ok())
     {
         std::cerr << "Fetch() error: " << status.error_message() << std::endl;
-        std::filesystem::remove(filepath);
+    } else {
+        set_modified_time(filepath, last_modified_time);
     }
 
     return status.error_code();

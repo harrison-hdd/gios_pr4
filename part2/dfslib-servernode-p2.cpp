@@ -473,6 +473,12 @@ void DFSServerNode::Start()
         );
     }
 
+    // send the timestamp first
+    ::dfs_service::FetchResponsePacket payload;
+    std::uint64_t timestamp = nanosecond_timestamp(filepath);
+    payload.set_last_modified_time(timestamp);
+    writer->Write(payload);
+
     std::fstream file;
     file.open(filepath, std::fstream::in);
     if (!file.is_open())
@@ -483,7 +489,6 @@ void DFSServerNode::Start()
     }
 
     char file_buf[BUFFER_CAPACITY];
-    ::dfs_service::FetchResponsePacket payload;
     while (1)
     {
         file.read(file_buf, BUFFER_CAPACITY);
