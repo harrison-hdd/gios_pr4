@@ -62,6 +62,12 @@ public:
     grpc::StatusCode ReleaseWriteAccess(const std::string& filename);
 
     /**
+     * Release all write locks associated with this->client_id.
+     * Typically called in destructor
+     */
+    grpc::StatusCode ReleaseAllFileLocks();
+
+    /**
      * Store a file from the mount path on to the RPC server
      *
      * @param filename

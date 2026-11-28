@@ -36,7 +36,17 @@ extern dfs_log_level_e DFS_LOG_LEVEL;
 
 
 DFSClientNodeP2::DFSClientNodeP2() : DFSClientNode() {}
-DFSClientNodeP2::~DFSClientNodeP2() {}
+DFSClientNodeP2::~DFSClientNodeP2() {
+    dfs_log(LL_DEBUG3) << "DESTRUCTOR DFSClientNodeP2::~DFSClientNodeP2() called";
+
+    int attempts = 100;
+    while(
+        this->ReleaseAllFileLocks() != grpc::StatusCode::OK &&
+        attempts-->0
+    ){
+        sleep(3)
+    }
+}
 
 grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename)
 {
@@ -90,6 +100,20 @@ grpc::StatusCode DFSClientNodeP2::ReleaseWriteAccess(const std::string &filename
     if (!status.ok())
     {
         std::cerr << "ReleaseWriteAccess() error: " << status.error_message() << std::endl;
+    }
+
+    return status.error_code();
+}
+
+grpc::StatusCode DFSClientNodeP2::ReleaseAllFileLocks(){
+    std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
+    dfs_service::ReleaseAllFileLocksRequest request;
+    request.set_client_id(this->client_id);
+    google::protobuf::Empty response;
+    
+    grpc::Status status = this->service_stub->ReleaseAllFileLocks(context.get(), request, &response);
+    if(!status.ok()){
+        std::cerr << "ReleaseAllFileLocks() error: " << status.error_message() << std::endl;
     }
 
     return status.error_code();
@@ -541,7 +565,7 @@ void DFSClientNodeP2::HandleCallbackList()
                 //
 
                 for (const auto &[filename, file_attr] : call_data->reply.data())
-                {
+                { //hdo_todo
                     dfs_log(LL_DEBUG3) << to_string(filename, file_attr);
                 }
 

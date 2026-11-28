@@ -34,8 +34,9 @@ service DFSService {
     rpc Delete(DeleteRequest) returns(google.protobuf.Empty) {}
 
     // 8. Any other methods you deem necessary to complete the tasks of this assignment
-
     rpc ReleaseWriteAccess(ReleaseWriteAccessRequest) returns (google.protobuf.Empty) {}
+
+    rpc ReleaseAllFileLocks(ReleaseAllFileLocksRequest) returns (google.protobuf.Empty) {}
 }
 
 // Add your message types here
@@ -111,4 +112,8 @@ message CallbackListRequest {
 message ReleaseWriteAccessRequest {
     string filename = 1;
     string client_id = 2;
+}
+
+message ReleaseAllFileLocksRequest {
+    string client_id = 1;
 }

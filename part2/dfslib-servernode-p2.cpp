@@ -309,6 +309,12 @@ public:
         const ::dfs_service::ReleaseWriteAccessRequest* request,
         ::google::protobuf::Empty* response
     ) override;
+
+    virtual ::grpc::Status ReleaseAllFileLocks(
+        ::grpc::ServerContext* context,
+        const ::dfs_service::ReleaseAllFileLocksRequest* request,
+        ::google::protobuf::Empty* response
+    ) override;
 };
 
 //
@@ -679,4 +685,25 @@ void DFSServerNode::Start()
         ::grpc::StatusCode::PERMISSION_DENIED,
         "Lock is held by another client"
     );
+}
+
+::grpc::Status DFSServiceImpl::ReleaseAllFileLocks(
+    ::grpc::ServerContext *context,
+    const ::dfs_service::ReleaseAllFileLocksRequest *request,
+    ::google::protobuf::Empty *response)
+{
+    const std::string client_id = request->client_id();
+    std::lock_guard write_locks_mutex_guard(this->write_locks_mutex);
+
+    std::vector<std::string> files_to_release;
+    for(const auto &[locked_filename, lock_owner_id]: this->write_locks){
+        if(lock_owner_id == client_id){
+            files_to_release.emplace_back(locked_filename);
+        }
+    }
+    for(const std::string &filename: files_to_release){
+        this->write_locks.erase(filename);
+    }
+
+    return ::grpc::Status::OK;
 }
