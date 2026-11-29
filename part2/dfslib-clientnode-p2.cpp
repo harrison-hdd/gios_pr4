@@ -44,7 +44,7 @@ DFSClientNodeP2::~DFSClientNodeP2() {
         this->ReleaseAllFileLocks() != grpc::StatusCode::OK &&
         attempts-->0
     ){
-        sleep(3)
+        sleep(3);
     }
 }
 
