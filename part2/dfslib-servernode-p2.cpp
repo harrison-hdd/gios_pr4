@@ -427,8 +427,26 @@ void DFSServerNode::Start()
         const std::int64_t server_timestamp = nanosecond_timestamp(filepath);
         if(!(client_timestamp > server_timestamp)){
             return ::grpc::Status(
-                ::grpc::StatusCode::INVALID_ARGUMENT,
+                ::grpc::StatusCode::FAILED_PRECONDITION,
                 "Client file is older than server file"
+            );
+        }
+    }
+    
+    { // now check against deletions to see if file is stale
+        std::lock_guard deletions_lock_guard(this->deletions_mutex);
+        std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+            deletion = this->deletions.find(filename);
+        if(
+            deletion != this->deletions.end() &&
+            !(client_timestamp > deletion->second.last_modified_time()) /*deletion time*/
+        ){
+            // if there is a deletion whose timestamp is more recent
+            // the the client timestamp, the deletion wins. Client
+            // should delete the cached file
+            return ::grpc::Status(
+                ::grpc::StatusCode::FAILED_PRECONDITION,
+                "File has been deleted"
             );
         }
     }
@@ -450,21 +468,16 @@ void DFSServerNode::Start()
 
     file.close();
 
+    // make sure to sync timestamp after saving file
     set_modified_time(filepath, client_timestamp);
 
     // in the possible event where a file was previously deleted and now created, remove
     // that file from the deletions list
-
-    if(stat(filepath.c_str(), &st) < 0){
-        return ::grpc::Status(
-            ::grpc::StatusCode::INTERNAL,
-            std::string("stat(): ") + strerror(errno)
-        );
-    }
-    
-    std::lock_guard deletions_mutex_guard(this->deletions_mutex);
-    if(this->deletions.find(filename) != this->deletions.end()){
-        this->deletions.erase(filename);
+    {
+        std::lock_guard deletions_mutex_guard(this->deletions_mutex);
+        if(this->deletions.find(filename) != this->deletions.end()){
+            this->deletions.erase(filename);
+        }
     }
 
     return Status::OK;
