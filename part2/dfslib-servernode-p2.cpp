@@ -132,7 +132,7 @@ public:
 
     ~DFSServiceImpl()
     {
-    #ifndef IN_UNIT_TEST
+    #ifndef DO_NOT_SHUTDOWN_GRPC_SERVER
         this->runner.Shutdown();
     #endif
     }

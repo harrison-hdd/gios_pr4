@@ -1,5 +1,14 @@
 #define IN_UNIT_TEST 1
 
+// this test suite only tests the logic in
+// DFSServiceImpl without spinning up a real
+// grpc::Server instance. So calling
+// Shutdown() in destructor ~DFSServiceImpl
+// will cause a segmentation error. Therefor
+// we want this flag to conditionally avoid
+// calling Shutdown() within unit test context
+#define DO_NOT_SHUTDOWN_GRPC_SERVER 1
+
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
