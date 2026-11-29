@@ -17,5 +17,21 @@ target_link_libraries(server_test
         protobuf::libprotobuf
 )
 
+add_executable(server_test_streaming
+    server_test_streaming.cpp
+    ../proto-src/dfs-service.pb.cc
+    ../proto-src/dfs-service.grpc.pb.cc
+    ../dfslib-shared-p2.cpp)
+
+target_include_directories(server_test_streaming PRIVATE ..)
+
+target_link_libraries(
+    server_test_streaming
+    PRIVATE
+        GTest::gtest_main
+        gRPC::grpc++
+        protobuf::libprotobuf
+)
+
 include(GoogleTest)
 gtest_discover_tests(server_test)

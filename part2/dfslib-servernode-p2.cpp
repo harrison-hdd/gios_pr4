@@ -117,6 +117,7 @@ private:
 
 #ifdef IN_UNIT_TEST
     friend class DFSServerTest;
+    friend class DFSServerTestStreaming;
 #endif
 
 public:
