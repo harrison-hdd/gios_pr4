@@ -489,8 +489,8 @@ void DFSServerTest::__write_to_file(const std::string &filename, const std::stri
     std::fstream fs;
     const std::string filepath = server_mount_path + filename;
     fs.open(filepath, std::fstream::out);
-    if(fs.is_open()){
-        std::cerr << "__write_to_file()" << strerror(errno) << std::endl;
+    if(!fs.is_open()){
+        std::cerr << "ERROR: __write_to_file(): " << strerror(errno) << std::endl;
         return;
     }
     fs << data;
