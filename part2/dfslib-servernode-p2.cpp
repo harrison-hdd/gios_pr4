@@ -125,7 +125,9 @@ public:
 
     ~DFSServiceImpl()
     {
+    #ifndef IN_UNIT_TEST
         this->runner.Shutdown();
+    #endif
     }
 
     void Run()
