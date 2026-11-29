@@ -287,7 +287,7 @@ public:
     ::grpc::Status Store(
         ::grpc::ServerContext *context,
         ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader,
-        ::dfs_service::StoreResponse *response) override;
+        ::google::protobuf::Empty *response) override;
 
     ::grpc::Status Fetch(
         ::grpc::ServerContext *context,
@@ -376,7 +376,7 @@ void DFSServerNode::Start()
 ::grpc::Status DFSServiceImpl::Store(
     ::grpc::ServerContext *context,
     ::grpc::ServerReader<::dfs_service::StoreRequestPacket> *reader,
-    ::dfs_service::StoreResponse *response)
+    ::google::protobuf::Empty *response)
 {
 
     ::dfs_service::StoreRequestPacket payload;
@@ -424,13 +424,8 @@ void DFSServerNode::Start()
     const std::int64_t client_timestamp = payload.file_attribute().last_modified_time();
     struct stat st;
     if(std::filesystem::exists(filepath)){
-        if(stat(filepath.c_str(), &st) < 0){
-            return ::grpc::Status(
-                ::grpc::StatusCode::INTERNAL,
-                std::string("stat(): ") + strerror(errno)
-            );
-        }
-        if(!(client_timestamp > nanosecond_timestamp(st))){
+        const std::int64_t server_timestamp = nanosecond_timestamp(filepath);
+        if(!(client_timestamp > server_timestamp)){
             return ::grpc::Status(
                 ::grpc::StatusCode::INVALID_ARGUMENT,
                 "Client file is older than server file"
@@ -455,6 +450,8 @@ void DFSServerNode::Start()
 
     file.close();
 
+    set_modified_time(filepath, client_timestamp);
+
     // in the possible event where a file was previously deleted and now created, remove
     // that file from the deletions list
 
@@ -464,7 +461,6 @@ void DFSServerNode::Start()
             std::string("stat(): ") + strerror(errno)
         );
     }
-    response->set_last_modified_time(nanosecond_timestamp(st));
     
     std::lock_guard deletions_mutex_guard(this->deletions_mutex);
     if(this->deletions.find(filename) != this->deletions.end()){

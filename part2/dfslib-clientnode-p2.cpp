@@ -168,7 +168,7 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
 
     std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
-    dfs_service::StoreResponse response;
+    google::protobuf::Empty response;
 
     dfs_service::StoreRequestPacket payload;
 
@@ -224,8 +224,6 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
     if (!status.ok())
     {
         std::cerr << "Store() error: " << status.error_message() << std::endl;
-    }else {
-        set_modified_time(filepath, response.last_modified_time());
     }
 
     result = status.error_code();
