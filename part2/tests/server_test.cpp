@@ -140,3 +140,83 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     );
     EXPECT_TRUE(status.ok());
 }
+
+TEST_F(DFSServerTest, TestReleasingAllFileLocks){
+    ::grpc::ServerContext context;
+    ::dfs_service::WriteAccessRequest lock_request;
+    ::dfs_service::ReleaseAllFileLocksRequest unlock_all_files_request;
+    ::google::protobuf::Empty response;
+    ::grpc::Status status;
+
+    const std::string client_1 = "client_1";
+    const std::string client_2 = "client_2";
+    const std::string file_1 = "file_1";
+    const std::string file_2 = "file_2";
+
+    // client 1 locks both files. should succeed
+    lock_request.set_client_id(client_1);
+    lock_request.set_filename(file_1);
+    status = this->server.RequestWriteAccess( // lock file_1
+        &context,
+        &lock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+    lock_request.set_client_id(client_1);
+    lock_request.set_filename(file_2);
+    status = this->server.RequestWriteAccess( // lock file_2
+        &context,
+        &lock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+
+    // client 2 tries to lock either file. should fail
+    lock_request.set_client_id(client_2);
+    lock_request.set_filename(file_1);
+    status = this->server.RequestWriteAccess( // lock file_1
+        &context,
+        &lock_request,
+        &response
+    );
+    EXPECT_FALSE(status.ok());
+    EXPECT_EQ(status.error_code(), ::grpc::StatusCode::RESOURCE_EXHAUSTED);
+    EXPECT_EQ(status.error_message(), "Lock is held by another client");
+    lock_request.set_client_id(client_2);
+    lock_request.set_filename(file_2);
+    status = this->server.RequestWriteAccess( // lock file_2
+        &context,
+        &lock_request,
+        &response
+    );
+    EXPECT_FALSE(status.ok());
+    EXPECT_EQ(status.error_code(), ::grpc::StatusCode::RESOURCE_EXHAUSTED);
+    EXPECT_EQ(status.error_message(), "Lock is held by another client");
+
+    // client 1 releases all the locks it holds. should succeed
+    unlock_all_files_request.set_client_id(client_1);
+    status = this->server.ReleaseAllFileLocks(
+        &context,
+        &unlock_all_files_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+
+    // client 2 should be able to lock both file, since client 1 released all locks
+    lock_request.set_client_id(client_2);
+    lock_request.set_filename(file_1);
+    status = this->server.RequestWriteAccess( // lock file_1
+        &context,
+        &lock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+    lock_request.set_client_id(client_2);
+    lock_request.set_filename(file_2);
+    status = this->server.RequestWriteAccess( // lock file_2
+        &context,
+        &lock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+}
