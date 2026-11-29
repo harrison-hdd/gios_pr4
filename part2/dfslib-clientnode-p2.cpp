@@ -337,13 +337,18 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename)
     //
     //
 
-    if(this->current_thread == CurrentThread::INOTITY){
-        // if this is called in the inotify thread, push it to the deletions list.
-        dfs_service::FileAttribute deletion_attr = build_deleted_file_attribute(filename);
-        std::lock_guard deletions_mutex_guard(this->deletions_mutex);
-        this->deletions.emplace(filename, deletion_attr);
-        return grpc::StatusCode::OK;
-    }
+    // if(this->current_thread == CurrentThread::INOTITY){
+    //     // if this is called in the inotify thread, push it to the deletions list.
+    //     dfs_service::FileAttribute deletion_attr = build_deleted_file_attribute(what_time_is_it());
+    //     std::lock_guard deletions_mutex_guard(this->deletions_mutex);
+    //     this->deletions.emplace(filename, deletion_attr);
+    //     return grpc::StatusCode::OK;
+    // }
+
+    ::dfs_service::DeleteRequest request;
+    request.set_deletion_time(what_time_is_it());
+    request.set_filename(filename);
+    request.set_client_id(client_id);
 
     std::unique_ptr<::grpc::ClientContext> context = this->__make_context();
 
@@ -358,9 +363,6 @@ grpc::StatusCode DFSClientNodeP2::Delete(const std::string &filename)
     }
 
     grpc::StatusCode result;
-
-    ::dfs_service::DeleteRequest request;
-    request.set_filename(filename);
 
     google::protobuf::Empty response;
 

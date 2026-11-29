@@ -40,6 +40,12 @@ std::int64_t nanosecond_timestamp(const std::string &filepath){
     return nanosecond_timestamp(st);
 }
 
+std::int64_t what_time_is_it(){
+    return std::chrono::nanoseconds(
+            std::chrono::system_clock::now().time_since_epoch()
+        ).count();
+}
+
 void deconstruct_nanosecond_timestamp(const std::int64_t in, std::int64_t &out_sec, std::int64_t &out_nsec){
     out_sec = in / NANOSECONDS_PER_SECOND;
     out_nsec = in % NANOSECONDS_PER_SECOND;
@@ -61,15 +67,11 @@ void set_modified_time(const std::string &filepath){
 
 }
 
-dfs_service::FileAttribute build_deleted_file_attribute(const std::string &filename){
+dfs_service::FileAttribute build_deleted_file_attribute(const std::int64_t deletion_time){
     dfs_service::FileAttribute deletion_attr;
 
     deletion_attr.set_size(0); // no file. just a dummy value
-    std::int64_t now = 
-        std::chrono::nanoseconds(
-            std::chrono::system_clock::now().time_since_epoch()
-        ).count();
-    deletion_attr.set_last_modified_time(now);
+    deletion_attr.set_last_modified_time(deletion_time);
     deletion_attr.set_checksum(0); // no file to check. just a dummy value
     deletion_attr.set_is_deleted(true);
     

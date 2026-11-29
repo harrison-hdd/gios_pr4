@@ -65,12 +65,14 @@ struct EventStruct {
 std::int64_t nanosecond_timestamp (const struct stat &st);
 std::int64_t nanosecond_timestamp(const std::string& filepath);
 
+std::int64_t what_time_is_it();
+
 void deconstruct_nanosecond_timestamp(const std::int64_t in, std::int64_t &out_sec, std::int64_t &out_nsec);
 
 void set_modified_time(const std::string& filepath, const std::int64_t timestamp);
 
 /** this does not check if the file is actually deleted. caller must make sure of that */
-dfs_service::FileAttribute build_deleted_file_attribute(const std::string& filename);
+dfs_service::FileAttribute build_deleted_file_attribute(const std::int64_t deletion_time);
 
 
 std::string to_string(const std::string& filename, const dfs_service::FileAttribute& file_attr);

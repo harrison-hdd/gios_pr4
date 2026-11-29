@@ -568,6 +568,21 @@ void DFSServerNode::Start()
             "Can't find " + filename);
     }
 
+    const std::int64_t client_deletion_time = request->deletion_time();
+    const std::int64_t last_modified_time = nanosecond_timestamp(filepath);
+    if(last_modified_time < 0){
+        return ::grpc::Status(
+            ::grpc::StatusCode::INTERNAL,
+            "nanosecond_timestamp() error"
+        );
+    }
+    if(!(client_deletion_time > last_modified_time)){
+        return ::grpc::Status(
+            ::grpc::StatusCode::FAILED_PRECONDITION,
+            "Stale deletion event"
+        );
+    }
+
     std::error_code error;
     if (!std::filesystem::remove(filepath, error))
     {
@@ -577,7 +592,7 @@ void DFSServerNode::Start()
     }
 
     // add to deletions
-    dfs_service::FileAttribute deletion_attr = build_deleted_file_attribute(filename);
+    dfs_service::FileAttribute deletion_attr = build_deleted_file_attribute(client_deletion_time);
     std::lock_guard deletions_lock_guard(this->deletions_mutex);
     this->deletions.emplace(filename, deletion_attr);
 
