@@ -63,10 +63,6 @@ void set_modified_time(const std::string &filepath, const std::int64_t timestamp
     }
 }
 
-void set_modified_time(const std::string &filepath){
-
-}
-
 dfs_service::FileAttribute build_deleted_file_attribute(const std::int64_t deletion_time){
     dfs_service::FileAttribute deletion_attr;
 

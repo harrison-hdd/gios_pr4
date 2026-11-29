@@ -115,6 +115,10 @@ private:
     /** CRC Table kept in memory for faster calculations **/
     CRC::Table<std::uint32_t, 32> crc_table;
 
+#ifdef IN_UNIT_TEST
+    friend class DFSServerTest;
+#endif
+
 public:
     DFSServiceImpl(const std::string &mount_path, const std::string &server_address, int num_async_threads) : mount_path(mount_path), crc_table(CRC::CRC_32())
     {
@@ -770,5 +774,5 @@ const bool DFSServiceImpl::__client_has_lock(const std::string &filename, const 
         return false; // lock belongs to someone else
     }
 
-    return false; // lock belongs to client
+    return true; // lock belongs to client
 }
