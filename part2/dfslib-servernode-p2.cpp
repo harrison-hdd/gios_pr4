@@ -109,6 +109,9 @@ private:
         return this->mount_path + filepath;
     }
 
+    // NOT thread safe. caller is responsible for synchronization
+    const bool __client_has_lock (const std::string& filename, const std::string& client_id) const;
+
     /** CRC Table kept in memory for faster calculations **/
     CRC::Table<std::uint32_t, 32> crc_table;
 
@@ -708,4 +711,19 @@ void DFSServerNode::Start()
     }
 
     return ::grpc::Status::OK;
+}
+
+
+const bool DFSServiceImpl::__client_has_lock(const std::string &filename, const std::string &client_id) const{
+    std::unordered_map<std::string, std::string>::const_iterator lock_entry =
+        this->write_locks.find(filename);
+    if(lock_entry == this->write_locks.end()){
+        return false; // nobody has locked the file
+    }
+
+    if(lock_entry->second != client_id){
+        return false; // lock belongs to someone else
+    }
+
+    return false; // lock belongs to client
 }
