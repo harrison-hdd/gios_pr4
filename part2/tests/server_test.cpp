@@ -64,3 +64,79 @@ TEST_F(DFSServerTest, TestLockingFile){
     );
     EXPECT_TRUE(status.ok());
 }
+
+TEST_F(DFSServerTest, TestReleasingFileLock){
+    ::grpc::ServerContext context;
+    ::dfs_service::ReleaseWriteAccessRequest unlock_request;
+    ::dfs_service::WriteAccessRequest lock_request;
+    ::google::protobuf::Empty response;
+
+    const std::string client_1 = "client_1";
+    const std::string client_2 = "client_2";
+    const std::string file_1 = "file_1";
+    const std::string file_2 = "file_2";
+
+    // SCENARIO: unlocking an unlocked file. should succeed
+    unlock_request.set_client_id(client_1);
+    unlock_request.set_filename(file_1);
+    ::grpc::Status status = this->server.ReleaseWriteAccess(
+        &context,
+        &unlock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+
+    // SCENARIO: client unlocking a file it holds the lock for. should succeed
+    // lock the file first
+    lock_request.set_client_id(client_1);
+    lock_request.set_filename(file_1);
+    status = this->server.RequestWriteAccess(
+        &context,
+        &lock_request,
+        &response
+    );
+    // make sure the lock request succeeded
+    EXPECT_TRUE(status.ok());
+    // now client_1 unlocks file_1. should succeed
+    unlock_request.set_client_id(client_1);
+    unlock_request.set_filename(file_1);
+    status = this->server.ReleaseWriteAccess(
+        &context,
+        &unlock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+
+    // SCENARIO: client unlocking a file another client holds the lock for. should fail
+    // client 1 locks the file first
+    lock_request.set_client_id(client_1);
+    lock_request.set_filename(file_1);
+    status = this->server.RequestWriteAccess(
+        &context,
+        &lock_request,
+        &response
+    );
+    // make sure the lock request succeeded
+    EXPECT_TRUE(status.ok());
+    // client 2 tries to unlock the same file. should fail
+    unlock_request.set_client_id(client_2);
+    unlock_request.set_filename(file_1);
+    status = this->server.ReleaseWriteAccess(
+        &context,
+        &unlock_request,
+        &response
+    );
+    EXPECT_FALSE(status.ok());
+    EXPECT_EQ(status.error_code(), ::grpc::StatusCode::PERMISSION_DENIED);
+    EXPECT_EQ(status.error_message(), "Lock is held by another client");
+    
+    // client 2 should be able to lock another file (file 2)
+    unlock_request.set_client_id(client_2);
+    unlock_request.set_filename(file_2);
+    status = this->server.ReleaseWriteAccess(
+        &context,
+        &unlock_request,
+        &response
+    );
+    EXPECT_TRUE(status.ok());
+}
