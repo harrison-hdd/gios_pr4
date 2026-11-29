@@ -19,12 +19,16 @@ const std::string server_mount_path = "test_mount/server/";
 
 class DFSServerTest : public ::testing::Test{
 protected:
-    DFSServiceImpl server;
+    DFSServiceImpl service;
 
     DFSServerTest() :
-        server(server_mount_path, "localhost:12345", 8)
+        service(server_mount_path, "localhost:12345", 8)
     {
         std::filesystem::create_directories(server_mount_path);
+    }
+
+    ~DFSServerTest() {
+        std::filesystem::remove_all(server_mount_path);
     }
 
     // helper to write random data to file
@@ -45,7 +49,7 @@ TEST_F(DFSServerTest, TestLockingFile){
     const std::string client_1 = "client_1";
     request.set_client_id(client_1);
     request.set_filename(file_1);
-    ::grpc::Status status = this->server.RequestWriteAccess(
+    ::grpc::Status status = this->service.RequestWriteAccess(
         &context,
         &request,
         &response
@@ -55,7 +59,7 @@ TEST_F(DFSServerTest, TestLockingFile){
     // scenario: client locking a file it already holds the lock for
     request.set_client_id(client_1); // same client
     request.set_filename(file_1); // same file
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &request,
         &response
@@ -66,7 +70,7 @@ TEST_F(DFSServerTest, TestLockingFile){
     const std::string client_2 = "client_2";
     request.set_client_id(client_2);
     request.set_filename(file_1); // client_1 still holds the lock for file_1
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &request,
         &response
@@ -78,7 +82,7 @@ TEST_F(DFSServerTest, TestLockingFile){
     const std::string file_2 = "file_2";
     request.set_client_id(client_2);
     request.set_filename(file_2);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &request,
         &response
@@ -100,7 +104,7 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     // SCENARIO: unlocking an unlocked file. should succeed
     unlock_request.set_client_id(client_1);
     unlock_request.set_filename(file_1);
-    ::grpc::Status status = this->server.ReleaseWriteAccess(
+    ::grpc::Status status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -111,7 +115,7 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     // lock the file first
     lock_request.set_client_id(client_1);
     lock_request.set_filename(file_1);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &lock_request,
         &response
@@ -121,7 +125,7 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     // now client_1 unlocks file_1. should succeed
     unlock_request.set_client_id(client_1);
     unlock_request.set_filename(file_1);
-    status = this->server.ReleaseWriteAccess(
+    status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -132,7 +136,7 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     // client 1 locks the file first
     lock_request.set_client_id(client_1);
     lock_request.set_filename(file_1);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &lock_request,
         &response
@@ -142,7 +146,7 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     // client 2 tries to unlock the same file. should fail
     unlock_request.set_client_id(client_2);
     unlock_request.set_filename(file_1);
-    status = this->server.ReleaseWriteAccess(
+    status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -154,7 +158,7 @@ TEST_F(DFSServerTest, TestReleasingFileLock){
     // client 2 should be able to lock another file (file 2)
     unlock_request.set_client_id(client_2);
     unlock_request.set_filename(file_2);
-    status = this->server.ReleaseWriteAccess(
+    status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -177,7 +181,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
     // client 1 locks both files. should succeed
     lock_request.set_client_id(client_1);
     lock_request.set_filename(file_1);
-    status = this->server.RequestWriteAccess( // lock file_1
+    status = this->service.RequestWriteAccess( // lock file_1
         &context,
         &lock_request,
         &response
@@ -185,7 +189,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
     EXPECT_TRUE(status.ok());
     lock_request.set_client_id(client_1);
     lock_request.set_filename(file_2);
-    status = this->server.RequestWriteAccess( // lock file_2
+    status = this->service.RequestWriteAccess( // lock file_2
         &context,
         &lock_request,
         &response
@@ -195,7 +199,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
     // client 2 tries to lock either file. should fail
     lock_request.set_client_id(client_2);
     lock_request.set_filename(file_1);
-    status = this->server.RequestWriteAccess( // lock file_1
+    status = this->service.RequestWriteAccess( // lock file_1
         &context,
         &lock_request,
         &response
@@ -205,7 +209,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
     EXPECT_EQ(status.error_message(), "Lock is held by another client");
     lock_request.set_client_id(client_2);
     lock_request.set_filename(file_2);
-    status = this->server.RequestWriteAccess( // lock file_2
+    status = this->service.RequestWriteAccess( // lock file_2
         &context,
         &lock_request,
         &response
@@ -216,7 +220,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
 
     // client 1 releases all the locks it holds. should succeed
     unlock_all_files_request.set_client_id(client_1);
-    status = this->server.ReleaseAllFileLocks(
+    status = this->service.ReleaseAllFileLocks(
         &context,
         &unlock_all_files_request,
         &response
@@ -226,7 +230,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
     // client 2 should be able to lock both file, since client 1 released all locks
     lock_request.set_client_id(client_2);
     lock_request.set_filename(file_1);
-    status = this->server.RequestWriteAccess( // lock file_1
+    status = this->service.RequestWriteAccess( // lock file_1
         &context,
         &lock_request,
         &response
@@ -234,7 +238,7 @@ TEST_F(DFSServerTest, TestReleasingAllFileLocks){
     EXPECT_TRUE(status.ok());
     lock_request.set_client_id(client_2);
     lock_request.set_filename(file_2);
-    status = this->server.RequestWriteAccess( // lock file_2
+    status = this->service.RequestWriteAccess( // lock file_2
         &context,
         &lock_request,
         &response
@@ -275,7 +279,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_1);
     delete_request.set_filename("");
     delete_request.set_deletion_time(what_time_is_it());
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -288,7 +292,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_1);
     delete_request.set_filename(file_1);
     delete_request.set_deletion_time(what_time_is_it());
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -305,7 +309,7 @@ TEST_F(DFSServerTest, TestDelete){
     const std::string non_existent_file = "does_not_exist";
     lock_request.set_client_id(client_1);
     lock_request.set_filename(non_existent_file);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &lock_request,
         &response
@@ -315,7 +319,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_1);
     delete_request.set_filename(non_existent_file);
     delete_request.set_deletion_time(what_time_is_it());
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -328,7 +332,7 @@ TEST_F(DFSServerTest, TestDelete){
     // now unlock the lock to cleanup
     unlock_request.set_client_id(client_1);
     unlock_request.set_filename(non_existent_file);
-    status = this->server.ReleaseWriteAccess(
+    status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -340,7 +344,7 @@ TEST_F(DFSServerTest, TestDelete){
     // setup: lock file_1 for deletion
     lock_request.set_client_id(client_1);
     lock_request.set_filename(file_1);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &lock_request,
         &response
@@ -350,7 +354,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_1);
     delete_request.set_filename(file_1);
     delete_request.set_deletion_time(deletion_time);
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -371,7 +375,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_1);
     delete_request.set_filename(file_1);
     delete_request.set_deletion_time(deletion_time);
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -388,7 +392,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_1);
     delete_request.set_filename(file_1);
     delete_request.set_deletion_time(deletion_time);
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -402,7 +406,7 @@ TEST_F(DFSServerTest, TestDelete){
     // now unlock to cleanup
     unlock_request.set_client_id(client_1);
     unlock_request.set_filename(file_1);
-    status = this->server.ReleaseWriteAccess(
+    status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -413,7 +417,7 @@ TEST_F(DFSServerTest, TestDelete){
     // setup: client_1 acquires lock on file_2
     lock_request.set_client_id(client_1);
     lock_request.set_filename(file_2);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &lock_request,
         &response
@@ -423,7 +427,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_2);
     delete_request.set_filename(file_2);
     delete_request.set_deletion_time(deletion_time);
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -437,7 +441,7 @@ TEST_F(DFSServerTest, TestDelete){
     // hasn't explicitly acquired the lock
     unlock_request.set_client_id(client_1);
     unlock_request.set_filename(file_2);
-    status = this->server.ReleaseWriteAccess(
+    status = this->service.ReleaseWriteAccess(
         &context,
         &unlock_request,
         &response
@@ -446,7 +450,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_2);
     delete_request.set_filename(file_2);
     delete_request.set_deletion_time(deletion_time);
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -459,7 +463,7 @@ TEST_F(DFSServerTest, TestDelete){
     // client_2 explicitly acquires the lock and successfully deletes the file
     lock_request.set_client_id(client_2);
     lock_request.set_filename(file_2);
-    status = this->server.RequestWriteAccess(
+    status = this->service.RequestWriteAccess(
         &context,
         &lock_request,
         &response
@@ -468,7 +472,7 @@ TEST_F(DFSServerTest, TestDelete){
     delete_request.set_client_id(client_2);
     delete_request.set_filename(file_2);
     delete_request.set_deletion_time(deletion_time);
-    status = this->server.Delete(
+    status = this->service.Delete(
         &context,
         &delete_request,
         &response
@@ -496,5 +500,5 @@ void DFSServerTest::__write_to_file(const std::string &filename, const std::stri
 std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
     DFSServerTest::__get_deletion(const std::string &filename)
 {
-    return this->server.deletions.find(filename);
+    return this->service.deletions.find(filename);
 }
