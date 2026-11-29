@@ -384,7 +384,7 @@ void DFSServerNode::Start()
             ::grpc::StatusCode::INVALID_ARGUMENT,
             "The first payload must be the file attribute.");
     }
-    std::string filename(payload.file_attribute().filename());
+    const std::string filename(payload.file_attribute().filename());
     if (filename.empty())
     {
         return ::grpc::Status(
@@ -392,8 +392,23 @@ void DFSServerNode::Start()
             "Got empty file name.");
     }
 
+    const std::string client_id(payload.file_attribute().client_id());
+    {
+        std::lock_guard write_locks_mutex_guard(this->write_locks_mutex);
+        const bool client_has_lock = this->__client_has_lock(
+            filename,
+            client_id
+        );
+        if(!client_has_lock){
+            return ::grpc::Status(
+                ::grpc::StatusCode::RESOURCE_EXHAUSTED,
+                "Must lock file before writing"
+            );
+        }
+    }
+
     const std::uint32_t checksum = payload.file_attribute().checksum();
-    std::string filepath = this->WrapPath(filename);
+    const std::string filepath = this->WrapPath(filename);
     if(checksum == dfs_file_checksum(filepath, &(this->crc_table))){
         return ::grpc::Status(
             ::grpc::StatusCode::ALREADY_EXISTS,
@@ -530,7 +545,22 @@ void DFSServerNode::Start()
             "Got empty file name.");
     }
 
-    std::string filepath = this->mount_path + filename;
+    const std::string client_id = request->client_id();
+    {
+        std::lock_guard write_locks_mutex_guard(this->write_locks_mutex);
+        const bool client_has_lock = this->__client_has_lock(
+            filename,
+            client_id
+        );
+        if(!client_has_lock){
+            return ::grpc::Status(
+                ::grpc::StatusCode::RESOURCE_EXHAUSTED,
+                "Must lock file before deleting"
+            );
+        }
+    }
+
+    std::string filepath = this->WrapPath(filename);
     if (!std::filesystem::exists(filepath))
     {
         return ::grpc::Status(

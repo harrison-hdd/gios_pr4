@@ -200,6 +200,7 @@ grpc::StatusCode DFSClientNodeP2::Store(const std::string &filename)
         return ::grpc::StatusCode::CANCELLED;
     }
     payload.mutable_file_attribute()->set_last_modified_time(nanosecond_timestamp(st));
+    payload.mutable_file_attribute()->set_client_id(this->client_id);
     writer->Write(payload);
 
     char file_buf[BUFFER_CAPACITY];
