@@ -80,7 +80,9 @@ TEST_F(DFSServerTestStreaming, TestStore){
 
     const std::string client_1 = "client_1";
     const std::string file_1 = "file_1";
+    const std::string file_2 = "file_2";
     const std::string file_1_path = server_mount_path + file_1;
+    const std::string file_2_path = server_mount_path + file_2;
 
     const std::int64_t t_reference = what_time_is_it();
     std::int64_t last_modified_time = t_reference;
@@ -332,6 +334,41 @@ TEST_F(DFSServerTestStreaming, TestStore){
         EXPECT_FALSE(status.ok());
         EXPECT_EQ(status.error_message(), "File has been deleted");
         EXPECT_FALSE(std::filesystem::exists(file_1_path));
+    }
+
+    // SCENARIO: client store an empty file. should succeed
+    {
+        //lock file_2 for writing
+
+        //lock the file first
+        ::grpc::ServerContext server_context;
+        lock_request.set_client_id(client_1);
+        lock_request.set_filename(file_2);
+        status = this->service.RequestWriteAccess(
+            &server_context,
+            &lock_request,
+            &response
+        );
+        EXPECT_TRUE(status.ok());
+
+        // write an empty file_2
+        ::grpc::ClientContext client_context;
+        last_modified_time = what_time_is_it();
+        writer = this->stub->Store(&client_context, &response);
+        payload.mutable_file_attribute()->set_client_id(client_1);
+        payload.mutable_file_attribute()->set_filename(file_2);
+        payload.mutable_file_attribute()->set_checksum(0);
+        payload.mutable_file_attribute()->set_last_modified_time(last_modified_time);
+        EXPECT_TRUE(writer->Write(payload));
+        payload.set_data("");
+        EXPECT_TRUE(writer->Write(payload));
+        writer->WritesDone();
+        status = writer->Finish();
+        EXPECT_TRUE(std::filesystem::exists(file_2_path));
+        EXPECT_EQ(
+            this->__get_file_data(file_2_path),
+            ""
+        );
     }
 }
 
