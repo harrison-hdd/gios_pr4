@@ -38,6 +38,10 @@ protected:
     void TearDown() override;
 
     std::string __get_file_data(const std::string& filepath);
+
+    // helper to check deletion record
+    std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+        __get_deletion(const std::string &filename);
 };
 
 void DFSServerTestStreaming::SetUp()
@@ -86,6 +90,13 @@ TEST_F(DFSServerTestStreaming, TestStore){
 
     const std::int64_t t_reference = what_time_is_it();
     std::int64_t last_modified_time = t_reference;
+
+    std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator deletion;
+    std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+        no_deletion_found =
+        std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator(nullptr);
+
+    std::uint64_t deletion_time;
 
     // SCENARIO: the first package is not file attribute. should fail.
     {
@@ -309,7 +320,7 @@ TEST_F(DFSServerTestStreaming, TestStore){
         // client_1 still has the lock from the previous scenario. no need to lock
         // setup: delete the file from the server with a newer timestamp
         ::grpc::ServerContext server_context;
-        std::uint64_t deletion_time = nanosecond_timestamp(file_1_path) + 1;
+        deletion_time = nanosecond_timestamp(file_1_path) + 1;
         delete_request.set_client_id(client_1);
         delete_request.set_filename(file_1);
         delete_request.set_deletion_time(deletion_time);
@@ -320,6 +331,9 @@ TEST_F(DFSServerTestStreaming, TestStore){
         );
         EXPECT_TRUE(status.ok());
         EXPECT_FALSE(std::filesystem::exists(file_1_path));
+        deletion = this->__get_deletion(file_1);
+        EXPECT_NE(deletion, no_deletion_found);
+        EXPECT_EQ(deletion->second.last_modified_time(), deletion_time);
 
         last_modified_time = deletion_time - 1; //older than deletion time
         ::grpc::ClientContext client_context;
@@ -334,6 +348,39 @@ TEST_F(DFSServerTestStreaming, TestStore){
         EXPECT_FALSE(status.ok());
         EXPECT_EQ(status.error_message(), "File has been deleted");
         EXPECT_FALSE(std::filesystem::exists(file_1_path));
+    }
+
+    // SCENARIO: there's a delete that's older than the client last modified timestamp.
+    // Should succeed and also clear out the deletion record
+    {
+        // sanity check: the deletion should still be there from the previous scenario
+        deletion = this->__get_deletion(file_1);
+        EXPECT_NE(deletion, no_deletion_found);
+        EXPECT_EQ(deletion->second.last_modified_time(), deletion_time);
+
+        last_modified_time = deletion_time + 1; //newer than deletion time
+        ::grpc::ClientContext client_context;
+        writer = this->stub->Store(&client_context, &response);
+        payload.mutable_file_attribute()->set_client_id(client_1);
+        payload.mutable_file_attribute()->set_filename(file_1);
+        payload.mutable_file_attribute()->set_checksum(123); // just a dummy checksum
+        payload.mutable_file_attribute()->set_last_modified_time(last_modified_time);
+        EXPECT_TRUE(writer->Write(payload));
+        std::string client_data = "123456";
+        payload.set_data(client_data);
+        EXPECT_TRUE(writer->Write(payload));
+        writer->WritesDone();
+        status = writer->Finish();
+        EXPECT_TRUE(status.ok());
+        EXPECT_TRUE(std::filesystem::exists(file_1_path));
+        EXPECT_EQ(
+            this->__get_file_data(file_1_path),
+            client_data
+        );
+        
+        // deletion record is removed
+        deletion = this->__get_deletion(file_1);
+        EXPECT_EQ(deletion, no_deletion_found);
     }
 
     // SCENARIO: client store an empty file. should succeed
@@ -381,4 +428,8 @@ std::string DFSServerTestStreaming::__get_file_data(const std::string &filepath)
     std::stringstream file_data_buf;
     file_data_buf << f.rdbuf();
     return file_data_buf.str();
+}
+
+std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator DFSServerTestStreaming::__get_deletion(const std::string &filename){
+    return this->service.deletions.find(filename);
 }
