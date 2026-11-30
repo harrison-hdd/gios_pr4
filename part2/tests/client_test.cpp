@@ -22,6 +22,10 @@ const std::string server_mount_path = "test_mount/server/";
 const std::string client_mount_path = "test_mount/client/";
 const std::string server_address = "localhost:0";
 
+std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+    no_deletion_found =
+    std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator(nullptr);
+
 class DFSClientTest : public ::testing::Test{
 protected:
     DFSServiceImpl service;
@@ -42,6 +46,25 @@ protected:
     void __write_to_file(const std::string &filepath, const std::string &data);
 
     std::string __get_file_data(const std::string& filepath);
+
+    // helper to check deletion record
+    bool __client_has_lock(const std::string &filename, const std::string &client_id);
+
+    // helper to simulate locking a file
+    bool __simulate_file_lock(const std::string &filename, const std::string &client_id);
+
+    // helper to remove a file lock record
+    bool __remove_file_lock(const std::string &filename);
+
+    // helper to simulate a deletion record
+    bool __simulate_deletion(const std::string &filename, const std::int64_t deletion_time);
+
+    // helper to remove a deletion_record
+    bool __remove_deletion(const std::string &filename);
+
+    // helper to find deletion record
+    std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+        __get_deletion(const std::string &filename);
 };
 
 void DFSClientTest::SetUp()
@@ -291,6 +314,305 @@ TEST_F(DFSClientTest, TestFetch){
     }
 }
 
+TEST_F(DFSClientTest, TestStore){
+    ::grpc::StatusCode status_code;
+
+    size_t content_len = 10000;
+    std::string file_content(content_len, 0);
+    for(char &c: file_content){
+        c = rand() % 256;
+    }
+    const std::string file_1 = "file_1";
+    const std::string server_file_1_path = server_mount_path + file_1;
+    const std::string client_file_1_path = client_mount_path + file_1;
+    this->__write_to_file(client_file_1_path, file_content);
+    EXPECT_EQ(this->__get_file_data(client_file_1_path), file_content);
+
+    const std::string empty_file = "empty_file";
+    const std::string server_empty_file_path = server_mount_path + empty_file;
+    const std::string client_empty_file_path = client_mount_path + empty_file;
+    this->__write_to_file(client_empty_file_path, "");
+    EXPECT_EQ(this->__get_file_data(client_empty_file_path), "");
+
+    // SCENARIO: pass in an empty filename. should fail
+    {
+        status_code = this->client_node.Store("");
+        EXPECT_EQ(status_code, ::grpc::StatusCode::INVALID_ARGUMENT);
+        EXPECT_FALSE(this->__client_has_lock("", this->client_node.ClientId()));
+    }
+
+    // SCENARIO: pass in a non-existent file. should fail
+    {
+        const std::string non_existent_file = "does_not_exist";
+        const std::string client_file_path = client_mount_path + non_existent_file;
+        const std::string server_file_path = server_mount_path + non_existent_file;
+
+        EXPECT_FALSE(std::filesystem::exists(client_file_path));
+
+        const ::grpc::StatusCode status_code = this->client_node.Store(non_existent_file);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::INVALID_ARGUMENT);
+        EXPECT_FALSE(std::filesystem::exists(server_file_path));
+        EXPECT_FALSE(this->__client_has_lock(non_existent_file, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: client passes in file_1. should succeed.
+    // server should have the same data and timestamp
+    {
+        const std::int64_t client_timestamp = nanosecond_timestamp(client_file_1_path);
+
+        EXPECT_FALSE(std::filesystem::exists(server_file_1_path));
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::OK);
+        EXPECT_TRUE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: another client locks on file_1. should fail with RESOURCE_EXHAUSTED
+    {
+        const std::string other_client_id = "another_client";
+        const std::string server_content_before = this->__get_file_data(server_file_1_path);
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+
+        EXPECT_TRUE(this->__simulate_file_lock(file_1, other_client_id));
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::RESOURCE_EXHAUSTED);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), server_content_before);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), server_timestamp_before);
+        EXPECT_TRUE(this->__client_has_lock(file_1, other_client_id));
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+
+        EXPECT_TRUE(this->__remove_file_lock(file_1));
+        EXPECT_FALSE(this->__client_has_lock(file_1, other_client_id));
+    }
+
+    // SCENARIO: client passes in file_1 again. should fail with already exists
+    // server content and timestamp stay
+    {
+        const std::string server_content_before = this->__get_file_data(server_file_1_path);
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::ALREADY_EXISTS);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), server_content_before);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), server_timestamp_before);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: update client file_1 timestamp to newer than server, but keep content the same.
+    // request should fail with ALREADY_EXISTS but server's timestamp is updated the client's
+    {
+        const std::int64_t server_timestamp = nanosecond_timestamp(server_file_1_path);
+        const std::int64_t newer_client_timestamp = server_timestamp + 1;
+        set_modified_time(client_file_1_path, newer_client_timestamp);
+
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), newer_client_timestamp);
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::ALREADY_EXISTS);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), newer_client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: update client file_1 timestamp to older than server, but keep content the same.
+    // request should fail with ALREADY_EXISTS and server's timestamp is unchanged
+    {
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+        const std::int64_t older_client_timestamp = server_timestamp_before - 1;
+        set_modified_time(client_file_1_path, older_client_timestamp);
+
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), older_client_timestamp);
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::ALREADY_EXISTS);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), server_timestamp_before);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), older_client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: update client file_1 timestamp to be older than server, and also give it
+    // new content. request should fail with FAILED_PRECONDITION
+    {
+        const std::string server_content_before = this->__get_file_data(server_file_1_path);
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+        const std::string updated_file_content = "old client content";
+        const std::int64_t older_client_timestamp = server_timestamp_before - 1;
+        this->__write_to_file(client_file_1_path, updated_file_content);
+        set_modified_time(client_file_1_path, older_client_timestamp);
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), server_content_before);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), server_timestamp_before);
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), updated_file_content);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), older_client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: update client file_1 timestamp to be exactly the same as
+    // server and also give it new
+    // content. request should fail with FAILED_PRECONDITION. when timestamp is
+    // the same, server takes precedence
+    {
+        const std::string server_content_before = this->__get_file_data(server_file_1_path);
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+        const std::string updated_file_content = "client content with matching timestamp";
+        this->__write_to_file(client_file_1_path, updated_file_content);
+        set_modified_time(client_file_1_path, server_timestamp_before);
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), server_content_before);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), server_timestamp_before);
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), updated_file_content);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), server_timestamp_before);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: update client file_1 timestamp to be newer than
+    // server and also give it new
+    // content. request should succeed
+    {
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+        const std::int64_t newer_client_timestamp = server_timestamp_before + 1;
+        const std::string updated_file_content = "newer client content";
+        this->__write_to_file(client_file_1_path, updated_file_content);
+        set_modified_time(client_file_1_path, newer_client_timestamp);
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::OK);
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), updated_file_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), newer_client_timestamp);
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), updated_file_content);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), newer_client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: upload an empty file to server. should succeed
+    {
+        const std::int64_t client_timestamp = nanosecond_timestamp(client_empty_file_path);
+
+        EXPECT_FALSE(std::filesystem::exists(server_empty_file_path));
+
+        status_code = this->client_node.Store(empty_file);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::OK);
+        EXPECT_TRUE(std::filesystem::exists(server_empty_file_path));
+        EXPECT_EQ(this->__get_file_data(server_empty_file_path), "");
+        EXPECT_EQ(nanosecond_timestamp(server_empty_file_path), client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(empty_file, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: upload an empty file with a newer timestamp than server. should
+    // fail with ALREADY_EXISTS, but server timestamp is updated to client timestamp
+    {
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_empty_file_path);
+        const std::int64_t newer_client_timestamp = server_timestamp_before + 1;
+        set_modified_time(client_empty_file_path, newer_client_timestamp);
+
+        status_code = this->client_node.Store(empty_file);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::ALREADY_EXISTS);
+        EXPECT_EQ(this->__get_file_data(server_empty_file_path), "");
+        EXPECT_EQ(nanosecond_timestamp(server_empty_file_path), newer_client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(empty_file, this->client_node.ClientId()));
+    }
+
+    // SCENARIO: upload a file_1 when there's a deletion timestamp newer than
+    // the file's timestamp. Should fail with FAILED_PRECONDITION. Server should
+    // have no file, and the deletion record stays
+    {
+        const std::string client_content_before = this->__get_file_data(client_file_1_path);
+        const std::int64_t client_timestamp_before = nanosecond_timestamp(client_file_1_path);
+        const std::int64_t deletion_time = client_timestamp_before + 1;
+
+        ASSERT_TRUE(std::filesystem::remove(server_file_1_path));
+        ASSERT_TRUE(this->__simulate_deletion(file_1, deletion_time));
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_FALSE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), client_content_before);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), client_timestamp_before);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+
+        const auto deletion = this->__get_deletion(file_1);
+        ASSERT_NE(deletion, no_deletion_found);
+        EXPECT_EQ(deletion->second.last_modified_time(), deletion_time);
+        EXPECT_TRUE(deletion->second.is_deleted());
+
+        EXPECT_TRUE(this->__remove_deletion(file_1));
+    }
+
+    // SCENARIO: upload a file_1 when there's a deletion timestamp the same as
+    // the file's timestamp. Should fail with FAILED_PRECONDITION. Server should
+    // have no file, and the deletion record stays
+    {
+        const std::string client_content_before = this->__get_file_data(client_file_1_path);
+        const std::int64_t client_timestamp_before = nanosecond_timestamp(client_file_1_path);
+        const std::int64_t deletion_time = client_timestamp_before;
+        this->__simulate_deletion(file_1, deletion_time);
+
+        EXPECT_FALSE(std::filesystem::exists(server_file_1_path));
+        EXPECT_TRUE(status_code = this->client_node.Store(file_1));
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_FALSE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(client_file_1_path), client_content_before);
+        EXPECT_EQ(nanosecond_timestamp(client_file_1_path), client_timestamp_before);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+
+
+        const auto deletion = this->__get_deletion(file_1);
+        EXPECT_NE(deletion, no_deletion_found);
+        EXPECT_EQ(deletion->second.last_modified_time(), deletion_time);
+        EXPECT_TRUE(deletion->second.is_deleted());
+
+        EXPECT_TRUE(this->__remove_deletion(file_1));
+    }
+
+    // SCENARIO: upload a file_1 when there's a deletion timestamp older than
+    // the file's timestamp. Should succeed. Server should
+    // have the file, and the deletion record is removed
+    {
+        const std::string client_content = this->__get_file_data(client_file_1_path);
+        const std::int64_t client_timestamp = nanosecond_timestamp(client_file_1_path);
+        const std::int64_t deletion_time = client_timestamp - 1;
+
+        EXPECT_FALSE(std::filesystem::exists(server_file_1_path));
+        ASSERT_TRUE(this->__simulate_deletion(file_1, deletion_time));
+
+        status_code = this->client_node.Store(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::OK);
+        EXPECT_TRUE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), client_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), client_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+
+        std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+            deletion = this->__get_deletion(file_1);
+        EXPECT_EQ(deletion, no_deletion_found);
+    }
+}
+
 void DFSClientTest::__write_to_file(const std::string &filepath, const std::string &data)
 {
     std::fstream fs;
@@ -313,4 +635,42 @@ std::string DFSClientTest::__get_file_data(const std::string &filepath)
     std::stringstream file_data_buf;
     file_data_buf << f.rdbuf();
     return file_data_buf.str();
+}
+
+bool DFSClientTest::__client_has_lock(const std::string &filename, const std::string &client_id)
+{
+    std::lock_guard g(this->service.write_locks_mutex);
+    return this->service.__client_has_lock(filename, client_id);
+}
+
+bool DFSClientTest::__simulate_file_lock(const std::string &filename, const std::string &client_id)
+{
+    std::lock_guard g(this->service.write_locks_mutex);
+    return this->service.write_locks.emplace(filename, client_id).second;
+}
+
+bool DFSClientTest::__remove_file_lock(const std::string &filename)
+{
+    std::lock_guard g(this->service.write_locks_mutex);
+    return this->service.write_locks.erase(filename);
+}
+
+bool DFSClientTest::__simulate_deletion(const std::string &filename, const std::int64_t deletion_time)
+{
+    std::lock_guard g(this->service.deletions_mutex);
+    return this->service.deletions.emplace(
+        filename,
+        build_deleted_file_attribute(deletion_time)
+    ).second;
+}
+
+bool DFSClientTest::__remove_deletion(const std::string &filename){
+    return this->service.deletions.erase(filename);
+}
+
+std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
+DFSClientTest::__get_deletion(const std::string &filename)
+{
+    std::lock_guard g(this->service.deletions_mutex);
+    return this->service.deletions.find(filename);
 }
