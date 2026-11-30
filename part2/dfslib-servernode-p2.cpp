@@ -414,7 +414,6 @@ void DFSServerNode::Start()
 
     const std::string filepath = this->WrapPath(filename);
     const std::int64_t client_timestamp = payload.file_attribute().last_modified_time();
-    struct stat st;
     if(std::filesystem::exists(filepath)){
         const std::uint32_t checksum = payload.file_attribute().checksum();
         const std::int64_t server_timestamp = nanosecond_timestamp(filepath);

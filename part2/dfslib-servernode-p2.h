@@ -28,6 +28,10 @@ private:
     /** Server callback **/
     std::function<void()> grader_callback;
 
+#ifdef IN_UNIT_TEST
+    friend class DFSClientTest;
+#endif
+
 public:
     DFSServerNode(const std::string& server_address,
         const std::string& mount_path,

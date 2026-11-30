@@ -1,2 +1,3 @@
 build/tests/server_test
 build/tests/server_test_streaming
+build/tests/client_test

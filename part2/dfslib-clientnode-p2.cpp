@@ -39,6 +39,7 @@ DFSClientNodeP2::DFSClientNodeP2() : DFSClientNode() {}
 DFSClientNodeP2::~DFSClientNodeP2() {
     dfs_log(LL_DEBUG3) << "DESTRUCTOR DFSClientNodeP2::~DFSClientNodeP2() called";
 
+    #ifndef DO_NOT_CALL_RELEASE_ALL_CLIENT_LOCKS // flag from unit test
     int attempts = 100;
     while(
         this->ReleaseAllFileLocks() != grpc::StatusCode::OK &&
@@ -46,6 +47,7 @@ DFSClientNodeP2::~DFSClientNodeP2() {
     ){
         sleep(3);
     }
+    #endif
 }
 
 grpc::StatusCode DFSClientNodeP2::RequestWriteAccess(const std::string &filename)
@@ -289,15 +291,14 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
     }
     last_modified_time = payload.last_modified_time();
 
-    file.open(filepath, std::fstream::out);
-    if (!file.is_open())
-    {
-        std::cerr << "Failed to open for write: " + filepath << std::endl;
-        return StatusCode::INTERNAL;
-    }
-
-    while (reader->Read(&payload))
-    {
+    while (reader->Read(&payload)){
+        if(!file.is_open()){ // don't open file till we get the first data payload
+            file.open(filepath, std::fstream::out);
+            if (!file.is_open()){
+                std::cerr << "Failed to open for write: " + filepath << std::endl;
+                return StatusCode::INTERNAL;
+            }
+        }
         file << payload.data();
     }
 
@@ -315,6 +316,12 @@ cleanup:
             status.error_code() == ::grpc::StatusCode::ALREADY_EXISTS &&
             last_modified_time > nanosecond_timestamp(filepath)
         ){
+            if(checksum == 0 && !std::filesystem::exists(filepath)){
+                // dfs_file_check sum returns 0 for both empty file and non-existent file
+                // empty file exists on server but not on client
+                // create an empty file
+                std::ofstream empty_f; empty_f.open(filepath); empty_f.close();
+            }
             // update the timestamp on client
             if(last_modified_time > 0){set_modified_time(filepath, last_modified_time);}
         }
