@@ -269,9 +269,8 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
     ::dfs_service::FetchRequest request;
     request.set_filename(filename);
     std::string filepath = this->WrapPath(filename);
-    request.set_checksum(
-        dfs_file_checksum(filepath, &(this->crc_table))
-    );
+    std::uint32_t checksum = dfs_file_checksum(filepath, &(this->crc_table));
+    request.set_checksum(checksum);
 
     std::unique_ptr<::grpc::ClientReader<::dfs_service::FetchResponsePacket>> reader =
         this->service_stub->Fetch(context.get(), request);
@@ -302,11 +301,24 @@ cleanup:
 
     grpc::Status status = reader->Finish();
 
-    if (!status.ok())
+    if (status.ok())
     {
-        std::cerr << "Fetch() error: " << status.error_message() << std::endl;
-    } else {
         set_modified_time(filepath, last_modified_time);
+    } else {
+        std::cerr << "Fetch() error: " << status.error_message() << std::endl;
+        if( // empty file on server. no file on client
+            status.error_code() == ::grpc::StatusCode::ALREADY_EXISTS &&
+            checksum == 0 &&
+            !std::filesystem::exists(filepath)
+        ){
+            // create an empty file on client
+            std::ofstream empty_file(filepath);
+            if(!empty_file.is_open()){
+                std::cerr << "Store() failed to create empty file: " << strerror(errno) << std::endl;
+            } else {
+                empty_file.close();
+            }
+        }
     }
 
     return status.error_code();
