@@ -40,13 +40,13 @@ DFSClientNodeP2::~DFSClientNodeP2() {
     dfs_log(LL_DEBUG3) << "DESTRUCTOR DFSClientNodeP2::~DFSClientNodeP2() called";
 
     #ifndef DO_NOT_CALL_RELEASE_ALL_CLIENT_LOCKS // flag from unit test
-    int attempts = 100;
-    while(
-        this->ReleaseAllFileLocks() != grpc::StatusCode::OK &&
-        attempts-->0
-    ){
-        sleep(3);
-    }
+    // int attempts = 100;
+    // while(
+    //     this->ReleaseAllFileLocks() != grpc::StatusCode::OK &&
+    //     attempts-->0
+    // ){
+    //     sleep(3);
+    // }
     #endif
 }
 
