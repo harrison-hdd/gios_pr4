@@ -286,7 +286,7 @@ TEST_F(DFSServerTestStreaming, TestStore){
     }
 
     // SCENARIO: client uploads a file with a different content and has the nanosecond
-    // timestamp older than that of the server. should succeed
+    // timestamp newer than that of the server. should succeed
     {
         // client_1 still has the lock from the previous scenario. no need to lock
         // setup: get the checksum from server and use a different checksum (checksum + 1)

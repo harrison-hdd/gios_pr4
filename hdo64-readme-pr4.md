@@ -1,0 +1,130 @@
+# Part 1
+- ## Overview and Description
+    - Part 1 helped me get acquainted with the gRPC API, which is a higher-level abstraction on top of sockets. It faciliates client-server interactions via an interface that looks just like local procedure calls. The programmer can now focus on higher-level logic instead of low-level socket and protocol logic.
+    - gRPC provides abstractions like request, context, response, reader, writer, etc. as high-level C++ objects. Under the hood it serializes the information from the objects and their methods into streams of data over sockets.
+
+- ## Design and Flow of Control
+    - Client Implementation <-> Stub <-> Network <-> gRPC Server <-> Server Implementation
+    - All socket and protocol logic is abtracted away by the Stub and gRPC Server. I only needed to modify the Client and Server Implementations, which have a high-level object interface
+- ## Implementation and Tradeoff
+    - Store: client streaming
+        - request object is sent repeatedly:
+            - the first packet is always the filename
+            - subsequent packets contain the file data
+        - the response object contains the number of bytes received
+    - Fetch: server streaming
+        - request object is the filename
+        - the response object is send repeatedly with the filedata
+    - Delete:
+        - request object has the filename
+        - empty response object. Whether the file was successfully deleted and any possible error message are sent in the grpc::Status object
+    - List:
+        - empty request object because we always list the mount directory, so no data is needed
+        - the response object is a map mapping the filename to the last modified UNIX timestamp
+    - Stat:
+        - request object has the filename
+        - the response object contains the size and timestamp of the filename
+    - Tradeoffs considered: 
+        - streaming vs loading the whole file in memory for Store() and Fetch(). I eventually chose streaming to accomodate large files.
+
+- ## Testing
+    - Test cases:
+        - Store
+            - Empty file name
+            - Non existent filename
+            - First client payload doesn't have the filename
+            - Valid file with content
+            - Valid file that's empty
+        - Fetch
+            - Empty filename
+            - Non existent filename
+            - First server payload doesn't have the filename
+            - Valid file with content
+            - Valid file that's empty
+        - Delete
+            - Empty filename
+            - Non existent filename
+            - Valid file
+        - List
+            - mounted directory contains non-regular files (sub-directories, symlinks, etc)
+            - mounted directory contains only regular files
+        - Stat
+            - Empty filename
+            - Non existent filename
+            - Valid file
+
+# Part 2
+
+- ## Overview and Description
+    - Part 2 is a introduction into distributed systems, specifically distributed file systems, and their challenges. In this part, a basic DFS is implemented to keep a server's and its multiple clients' directories in sync.
+    - The client has 2 threads: one watches for inotify events, the other continually checks the server directory to keep the local cache in sync.
+    - The server also has multiple threads to handle the client requests. 
+- ## Design and Flow of Control
+    - The first challenge I ran into was how deletions should be handled. This is because deletion is a special modification event where the file system no longer keeps track of the file. Imagine a file present on the client but not on the server. Should it be pushed to the server or deleted from the client? To resolve this ambiguity, the server explicitly keeps track of deletions in a private data structure. In the absence of a deletion record associated with a file, the presence of the file takes precedence. That is, if a file is on the client but not on the server, and there's no deletion record, then the client should store the file on the server. On the other hand, if a client has a file and the server has the deletion record of the file, the client should delete its local file.
+    - The second challenge was how to make sure the server has the most up-to-date files. If a client pushes a file to the server, how does it know if that is a stale file? This is resolved by comparing nanosecond timestamps between the client and the server file (including deletions). For existing file, this is simply the last modified time of the file. However, for deletions, since a DELETE inotify event doesn't contain a deletion timestamp, the deletion time is determined by getting the current nanosecond timestamp. Newer timestamps take precedence. In case of a tie, a server takes precendence. That is, if a client tries to store a file with a timestamp older that the server's, the request is rejected. In the rare event that the client and the server have the same timestamp, the server's takes precedence and the request is rejected. A request can only proceed if the client's timestamp is strictly greater than the server's.
+    - The third challenge was how to make sure the client and server see the same timestamps on the files, since they're so vital to the correctness of the program, as described above. This is resolved by this protocol:
+        - When the client writes to the server (Store or Delete), the server uses the client timestamp
+        - When the client reads from the server (Fetch), the client uses the server timestamp
+
+- ## Implementation and Tradeoff
+    - Tracking deletions:
+        - persistent (file, database). This would be the ideal in a production environment because the deletions would still be there if the server crashes, but it takes considerable effort and seems out of scope for this project.
+        - in memory. This is not ideal because the deletions won't be recoverable is the server crashes, but in the interest of meeting the project deadline and keeping the scope focused, this approach was chosen for the project.
+    - Callback List Frequency:
+        - Server notifies clients only when there are changes. This would reduce the overall network traffic and also lock contention in server and client processes. However, this requires maintain extra data states such as the clients to be notifies, the changes to be notified, and which clients are up-to-date. While theoretically possible, it would greatly increase the complexity of the program and unit testing. Plus, the provided code didn't provide a mechanism for a client to identify itself in the InitCallbackList(), which is in a file that should not be modified
+        - Client continually polls the server and reconciles any changes. This increases the network traffice and lock contention in the server and client processes. However, due to its simplicity, this approch was chosen for the project.
+    - Directory info caching on serverside:
+        - Caching the directory entry (name, timestamp, checksum, etc) in memory: This would speed up the server process, but also adds extra data states and the risk of cache staleness.
+        - Reading the directory info from disk for each client request: Slower due to disk IO, but simpler and no risk of cache staleness. This was chosen for the project.
+- ## Testing
+    - gTest was used for unit testing on both client and server code
+    - Tests for Delete()
+        - Empty filename
+        - Delete without locking the file
+        - Delete the file while another client holds the lock
+        - Delete a non-existent file
+        - Deletion event has a timestamp older than the last modified timestamp on server
+        - Deletion event has a timestamp exactly the same the last modified timestamp on server
+        - Deletion event has a timestamp newer than the last modified timestamp on server
+    - Tests for Store()
+        - The first payload doesn't have the filename
+        - Empty filename
+        - Store before locking the file
+        - A valid file with propert locking
+        - File with the same content and timestamp
+        - File with the same content and older timestamp
+        - File with the same content and newer timestamp
+        - File with different content and older timestamp
+        - File with different content and same timestamp
+        - File with different content and newer timestamp
+        - Server has a deletion record of the same file with an older timestamp
+        - Server has a deletion record of the same file with the same timestamp
+        - Server has a deletion record of the same file with a newer timestamp
+        - A file with no content
+    - Tests for Fetch()
+        - Empty filename
+        - Non existent file
+        - Same file content and timestamp as server
+        - Same file content but older timestamp than server
+        - Same file content but newer timestamp than server
+        - Different file content but timestamp as server
+        - Different file content and older timestamp than server
+        - Different file content and newer timestamp than server
+    - Tests for RequestWriteAccess()
+        - Locking an unlocked file
+        - Locking a file locked by another client
+        - Locking a file again by the same client
+    - Tests for ReleaseWriteAccess()
+        - Releasing a file that was never locked
+        - Releasing a file by the client who holds the lock
+        - Releasing a file that was locked by another client
+
+- # References
+    - https://grpc.io/docs/languages/cpp/async/
+    - https://man7.org/linux/man-pages/man2/utimensat.2.html
+    - https://grpc.io/docs/languages/cpp/quickstart/
+    - https://github.com/grpc/grpc/blob/v1.85.0/examples/protos/helloworld.proto
+    - https://cplusplus.com/reference/fstream/fstream/open/
+    - https://protobuf.dev/reference/protobuf/google.protobuf/
+    - https://stackoverflow.com/questions/16177295/get-time-since-epoch-in-milliseconds-preferably-using-c11-chrono
+    - https://en.wikipedia.org/wiki/Andrew_File_System
