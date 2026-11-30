@@ -42,6 +42,10 @@ protected:
     // helper to check deletion record
     std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator
         __get_deletion(const std::string &filename);
+
+
+    // helper to write random data to file
+    void __write_to_file(const std::string &filename, const std::string &data);
 };
 
 void DFSServerTestStreaming::SetUp()
@@ -422,8 +426,145 @@ TEST_F(DFSServerTestStreaming, TestStore){
 }
 
 TEST_F(DFSServerTestStreaming, TestFetch){
+    dfs_service::FetchRequest request;
+    ::grpc::Status status;
+    std::unique_ptr<grpc::ClientReader<dfs_service::FetchResponsePacket>> reader;
 
+    // generate some random file data
+    size_t content_len = 10000;
+    std::string file_content(content_len, 0);
+    for(char &c: file_content){
+        c = rand() % 256;
+    }
+    const std::string file_1 = "file_1";
+    const std::string file_1_path = server_mount_path + file_1;
+    this->__write_to_file(file_1, file_content);
+    EXPECT_EQ(this->__get_file_data(file_1_path), file_content);
+
+    // SCENARIO: filename is empty. should fail
+    {
+        ::grpc::ClientContext context;
+        request.set_filename("");
+        request.set_checksum(123);// dummy checksum
+        reader = this->stub->Fetch(&context, request);
+        status = reader->Finish();
+        EXPECT_FALSE(status.ok());
+        EXPECT_EQ(status.error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
+        EXPECT_EQ(status.error_message(), "Got empty file name.");
+    }
+
+    // SCENARIO: request non-existent file. should fail
+    {
+        const std::string filename = "non_existent_file";
+        ::grpc::ClientContext context;
+        request.set_filename(filename);
+        request.set_checksum(123); // dummy checksum
+        reader = this->stub->Fetch(&context, request);
+        status = reader->Finish();
+        EXPECT_FALSE(status.ok());
+        EXPECT_EQ(status.error_code(), ::grpc::StatusCode::NOT_FOUND);
+        EXPECT_EQ(status.error_message(), "Can't find " + filename);
+    }
+
+    // SCENARIO: request with same checksum. should fail.
+    // the first packet should contain the server timestamp
+    {
+        ::grpc::ClientContext context;
+        dfs_service::FetchResponsePacket packet;
+        request.set_filename(file_1);
+        request.set_checksum(dfs_file_checksum(file_1_path, &this->crc_table));
+
+        reader = this->stub->Fetch(&context, request);
+        ASSERT_TRUE(reader->Read(&packet));
+        EXPECT_TRUE(packet.has_last_modified_time());
+        EXPECT_EQ(packet.last_modified_time(), nanosecond_timestamp(file_1_path));
+
+        status = reader->Finish();
+        EXPECT_FALSE(status.ok());
+        EXPECT_EQ(status.error_code(), ::grpc::StatusCode::ALREADY_EXISTS);
+        EXPECT_EQ(status.error_message(), "File content already up-to-date");
+    }
+
+    // SCENARIO: request with different checksum, but client timestamp is newer.
+    // should fail
+    {
+        ::grpc::ClientContext context;
+        dfs_service::FetchResponsePacket packet;
+        const std::int64_t server_timestamp = nanosecond_timestamp(file_1_path);
+        const std::uint32_t server_checksum =
+            dfs_file_checksum(file_1_path, &this->crc_table);
+        request.set_filename(file_1);
+        request.set_checksum(server_checksum + 1);
+        request.set_last_modified_time(server_timestamp + 1);
+
+        reader = this->stub->Fetch(&context, request);
+        ASSERT_TRUE(reader->Read(&packet));
+        EXPECT_TRUE(packet.has_last_modified_time());
+        EXPECT_EQ(packet.last_modified_time(), server_timestamp);
+
+        status = reader->Finish();
+        EXPECT_FALSE(status.ok());
+        EXPECT_EQ(status.error_code(), ::grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_EQ(status.error_message(), "Client has newer file. Store instead");
+    }
+
+    // SCENARIO: request with different checksum, and client timestamp is older.
+    // should succeed. 
+    {
+        ::grpc::ClientContext context;
+        dfs_service::FetchResponsePacket packet;
+        const std::int64_t server_timestamp = nanosecond_timestamp(file_1_path);
+        const std::uint32_t server_checksum =
+            dfs_file_checksum(file_1_path, &this->crc_table);
+        std::string received_data;
+        request.set_filename(file_1);
+        request.set_checksum(server_checksum + 1);
+        request.set_last_modified_time(server_timestamp - 1);
+
+        reader = this->stub->Fetch(&context, request);
+        ASSERT_TRUE(reader->Read(&packet));
+        EXPECT_TRUE(packet.has_last_modified_time());
+        EXPECT_EQ(packet.last_modified_time(), server_timestamp);
+        while(reader->Read(&packet)){
+            if(packet.has_data()){
+                received_data.append(packet.data());
+            }
+        }
+
+        status = reader->Finish();
+        EXPECT_TRUE(status.ok());
+        EXPECT_EQ(received_data, file_content);
+    }
+
+    // SCENARIO: request with different checksum, and client timestamp is exactly the same.
+    // should succeed (server takes precedent in the case of same timestamp)
+    {
+        ::grpc::ClientContext context;
+        dfs_service::FetchResponsePacket packet;
+        const std::int64_t server_timestamp = nanosecond_timestamp(file_1_path);
+        const std::uint32_t server_checksum =
+            dfs_file_checksum(file_1_path, &this->crc_table);
+        std::string received_data;
+        request.set_filename(file_1);
+        request.set_checksum(server_checksum + 1);
+        request.set_last_modified_time(server_timestamp);
+
+        reader = this->stub->Fetch(&context, request);
+        ASSERT_TRUE(reader->Read(&packet));
+        EXPECT_TRUE(packet.has_last_modified_time());
+        EXPECT_EQ(packet.last_modified_time(), server_timestamp);
+        while(reader->Read(&packet)){
+            if(packet.has_data()){
+                received_data.append(packet.data());
+            }
+        }
+
+        status = reader->Finish();
+        EXPECT_TRUE(status.ok());
+        EXPECT_EQ(received_data, file_content);
+    }
 }
+
 std::string DFSServerTestStreaming::__get_file_data(const std::string &filepath){
     std::ifstream f(filepath);
     if(!f.is_open()){
@@ -437,4 +578,17 @@ std::string DFSServerTestStreaming::__get_file_data(const std::string &filepath)
 
 std::unordered_map<std::string, dfs_service::FileAttribute>::const_iterator DFSServerTestStreaming::__get_deletion(const std::string &filename){
     return this->service.deletions.find(filename);
+}
+
+void DFSServerTestStreaming::__write_to_file(const std::string &filename, const std::string &data)
+{
+    std::fstream fs;
+    const std::string filepath = server_mount_path + filename;
+    fs.open(filepath, std::fstream::out);
+    if(!fs.is_open()){
+        std::cerr << "ERROR: __write_to_file(): " << strerror(errno) << std::endl;
+        return;
+    }
+    fs << data;
+    fs.close();
 }

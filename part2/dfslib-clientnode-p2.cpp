@@ -271,6 +271,11 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
     std::string filepath = this->WrapPath(filename);
     std::uint32_t checksum = dfs_file_checksum(filepath, &(this->crc_table));
     request.set_checksum(checksum);
+    if(std::filesystem::exists(filepath)){
+        request.set_last_modified_time(nanosecond_timestamp(filepath));
+    } else {
+        request.set_last_modified_time(-1);
+    }
 
     std::unique_ptr<::grpc::ClientReader<::dfs_service::FetchResponsePacket>> reader =
         this->service_stub->Fetch(context.get(), request);

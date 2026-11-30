@@ -62,6 +62,7 @@ message StoreRequestPacket {
 message FetchRequest {
     string filename = 1;
     uint32 checksum = 2;
+    int64 last_modified_time = 3;
 }
 
 message FetchResponsePacket {

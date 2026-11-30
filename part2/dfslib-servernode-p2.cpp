@@ -522,6 +522,16 @@ void DFSServerNode::Start()
         );
     }
 
+    if(
+        request->last_modified_time() > 0 &&
+        request->last_modified_time() > nanosecond_timestamp(filepath)
+    ){
+        return ::grpc::Status(
+            ::grpc::StatusCode::FAILED_PRECONDITION,
+            "Client has newer file. Store instead"
+        );
+    }
+
     std::fstream file;
     file.open(filepath, std::fstream::in);
     if (!file.is_open())
