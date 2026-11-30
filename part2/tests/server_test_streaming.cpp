@@ -192,13 +192,14 @@ TEST_F(DFSServerTestStreaming, TestStore){
         payload.mutable_file_attribute()->set_checksum(checksum);
         // send a new last modified time (last_modified_time + 1). this should not be used on the existing file
         // instead it should retain the old modify timestamp (last_modified_time)
-        payload.mutable_file_attribute()->set_last_modified_time(last_modified_time + 1);
+        std::int64_t new_modified_time = last_modified_time + 1;
+        payload.mutable_file_attribute()->set_last_modified_time(new_modified_time);
         EXPECT_TRUE(writer->Write(payload));
         writer->WritesDone();
         status = writer->Finish();
         EXPECT_FALSE(status.ok());
         EXPECT_EQ(status.error_message(), "File content already up-to-date");
-        EXPECT_EQ(nanosecond_timestamp(file_1_path), last_modified_time); // timestamp should be unchanged
+        EXPECT_EQ(nanosecond_timestamp(file_1_path), new_modified_time); // timestamp should be updated to the lastest
         EXPECT_EQ(
             dfs_file_checksum(file_1_path, &(this->crc_table)),
             checksum
@@ -214,6 +215,7 @@ TEST_F(DFSServerTestStreaming, TestStore){
         std::uint32_t server_checksum = dfs_file_checksum(file_1_path, &(this->crc_table));
         std::uint32_t client_checksum = server_checksum + 1;
         std::string server_file_data = this->__get_file_data(file_1_path);
+        last_modified_time = nanosecond_timestamp(file_1_path);
 
         ::grpc::ClientContext client_context;
         writer = this->stub->Store(&client_context, &response);
@@ -419,6 +421,9 @@ TEST_F(DFSServerTestStreaming, TestStore){
     }
 }
 
+TEST_F(DFSServerTestStreaming, TestFetch){
+
+}
 std::string DFSServerTestStreaming::__get_file_data(const std::string &filepath){
     std::ifstream f(filepath);
     if(!f.is_open()){

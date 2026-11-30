@@ -417,13 +417,16 @@ void DFSServerNode::Start()
     struct stat st;
     if(std::filesystem::exists(filepath)){
         const std::uint32_t checksum = payload.file_attribute().checksum();
+        const std::int64_t server_timestamp = nanosecond_timestamp(filepath);
         if(checksum == dfs_file_checksum(filepath, &(this->crc_table))){
+            if(client_timestamp > server_timestamp){
+                set_modified_time(filepath, client_timestamp);
+            }
             return ::grpc::Status(
                 ::grpc::StatusCode::ALREADY_EXISTS,
                 "File content already up-to-date"
             );
         }
-        const std::int64_t server_timestamp = nanosecond_timestamp(filepath);
         if(!(client_timestamp > server_timestamp)){
             return ::grpc::Status(
                 ::grpc::StatusCode::FAILED_PRECONDITION,
