@@ -169,12 +169,6 @@ private:
     // any changes to files in mount_path must acquire this mutex first
     std::mutex dir_mutex;
 
-    enum CurrentThread {CALLBACK_LIST, INOTITY, UNKNOWN};
-    CurrentThread current_thread; // access must be protected by dir_mutex
-
-    std::mutex deletions_mutex;
-    std::unordered_map<std::string, dfs_service::FileAttribute> deletions;
-
     std::unique_ptr<::grpc::ClientContext> __make_context();
 
     void __reconcile(const FileListResponseType& server_dir_list);
