@@ -613,6 +613,105 @@ TEST_F(DFSClientTest, TestStore){
     }
 }
 
+TEST_F(DFSClientTest, TestDelete){
+    ::grpc::StatusCode status_code;
+
+    size_t content_len = 10000;
+    std::string file_content(content_len, 0);
+    for(char &c: file_content){
+        c = rand() % 256;
+    }
+    const std::string file_1 = "file_1";
+    const std::string server_file_1_path = server_mount_path + file_1;
+    const std::string client_file_1_path = client_mount_path + file_1;
+    this->__write_to_file(server_file_1_path, file_content);
+    EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+
+    // SCENARIO: pass in an empty filename. should fail
+    {
+        status_code = this->client_node.Delete("");
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::INVALID_ARGUMENT);
+        EXPECT_TRUE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+        EXPECT_FALSE(this->__client_has_lock("", this->client_node.ClientId()));
+        EXPECT_EQ(this->__get_deletion(""), no_deletion_found);
+    }
+
+    // SCENARIO: another client holds the lock. should fail
+    {
+        const std::string other_client_id = "another_client";
+        const std::int64_t server_timestamp_before = nanosecond_timestamp(server_file_1_path);
+
+        EXPECT_TRUE(this->__simulate_file_lock(file_1, other_client_id));
+
+        status_code = this->client_node.Delete(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::RESOURCE_EXHAUSTED);
+        EXPECT_TRUE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), server_timestamp_before);
+        EXPECT_TRUE(this->__client_has_lock(file_1, other_client_id));
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+        EXPECT_EQ(this->__get_deletion(file_1), no_deletion_found);
+
+        EXPECT_TRUE(this->__remove_file_lock(file_1));
+        EXPECT_FALSE(this->__client_has_lock(file_1, other_client_id));
+    }
+
+    // SCENARIO: deleting a non-existent file. should fail
+    {
+        const std::string non_existent_file = "does_not_exist";
+        const std::string server_file_path = server_mount_path + non_existent_file;
+
+        EXPECT_FALSE(std::filesystem::exists(server_file_path));
+
+        status_code = this->client_node.Delete(non_existent_file);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::NOT_FOUND);
+        EXPECT_FALSE(this->__client_has_lock(non_existent_file, this->client_node.ClientId()));
+        EXPECT_EQ(this->__get_deletion(non_existent_file), no_deletion_found);
+    }
+
+    // SCENARIO: client tries to delete file_1 but the deletion timestamp is older than the
+    // file's timestamp. should fail with FAILED_PRECONDITION
+    {
+        const std::int64_t future_timestamp =
+            what_time_is_it() + 10 * NANOSECONDS_PER_SECOND;
+        set_modified_time(server_file_1_path, future_timestamp);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), future_timestamp);
+
+        status_code = this->client_node.Delete(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_TRUE(std::filesystem::exists(server_file_1_path));
+        EXPECT_EQ(this->__get_file_data(server_file_1_path), file_content);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), future_timestamp);
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+        EXPECT_EQ(this->__get_deletion(file_1), no_deletion_found);
+    }
+
+    // SCENARIO: client tries to delete file_1 but the deletion timestamp is newer than the
+    // file's timestamp. should succeed
+    {
+        const std::int64_t past_timestamp =
+            what_time_is_it() - 10 * NANOSECONDS_PER_SECOND;
+        set_modified_time(server_file_1_path, past_timestamp);
+        EXPECT_EQ(nanosecond_timestamp(server_file_1_path), past_timestamp);
+
+        status_code = this->client_node.Delete(file_1);
+
+        EXPECT_EQ(status_code, ::grpc::StatusCode::OK);
+        EXPECT_FALSE(std::filesystem::exists(server_file_1_path));
+        EXPECT_FALSE(this->__client_has_lock(file_1, this->client_node.ClientId()));
+
+        const auto deletion = this->__get_deletion(file_1);
+        ASSERT_NE(deletion, no_deletion_found);
+        EXPECT_TRUE(deletion->second.is_deleted());
+        EXPECT_GT(deletion->second.last_modified_time(), past_timestamp);
+    }
+}
+
 void DFSClientTest::__write_to_file(const std::string &filepath, const std::string &data)
 {
     std::fstream fs;
