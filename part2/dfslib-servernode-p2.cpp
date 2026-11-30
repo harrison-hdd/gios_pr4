@@ -508,18 +508,19 @@ void DFSServerNode::Start()
     }
 
     std::uint32_t checksum = request->checksum();
-    if(checksum == dfs_file_checksum(filepath, &(this->crc_table))){
-        return ::grpc::Status(
-            ::grpc::StatusCode::ALREADY_EXISTS,
-            "File content already up-to-date"
-        );
-    }
 
     // send the timestamp first
     ::dfs_service::FetchResponsePacket payload;
     std::uint64_t timestamp = nanosecond_timestamp(filepath);
     payload.set_last_modified_time(timestamp);
     writer->Write(payload);
+
+    if(checksum == dfs_file_checksum(filepath, &(this->crc_table))){
+        return ::grpc::Status(
+            ::grpc::StatusCode::ALREADY_EXISTS,
+            "File content already up-to-date"
+        );
+    }
 
     std::fstream file;
     file.open(filepath, std::fstream::in);

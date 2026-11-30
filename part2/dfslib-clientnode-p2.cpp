@@ -277,7 +277,7 @@ grpc::StatusCode DFSClientNodeP2::Fetch(const std::string &filename)
 
     std::fstream file;
     ::dfs_service::FetchResponsePacket payload;
-    std::int64_t last_modified_time;
+    std::int64_t last_modified_time = -1;
     // read the timestamp first
     if(!reader->Read(&payload) || !payload.has_last_modified_time()){
         goto cleanup;
@@ -303,21 +303,15 @@ cleanup:
 
     if (status.ok())
     {
-        set_modified_time(filepath, last_modified_time);
+        if(last_modified_time > 0){set_modified_time(filepath, last_modified_time);}
     } else {
         std::cerr << "Fetch() error: " << status.error_message() << std::endl;
-        if( // empty file on server. no file on client
+        if( // ALREADY EXISTS but server has the newer timestamp. use that
             status.error_code() == ::grpc::StatusCode::ALREADY_EXISTS &&
-            checksum == 0 &&
-            !std::filesystem::exists(filepath)
+            last_modified_time > nanosecond_timestamp(filepath)
         ){
-            // create an empty file on client
-            std::ofstream empty_file(filepath);
-            if(!empty_file.is_open()){
-                std::cerr << "Store() failed to create empty file: " << strerror(errno) << std::endl;
-            } else {
-                empty_file.close();
-            }
+            // update the timestamp on client
+            if(last_modified_time > 0){set_modified_time(filepath, last_modified_time);}
         }
     }
 
